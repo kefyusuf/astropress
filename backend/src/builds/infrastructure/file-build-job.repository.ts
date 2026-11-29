@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { BuildJob, BuildJobProps } from '../domain/build-job';
-import { BuildJobRepository } from '../application/ports';
+import { BuildJob, BuildJobProps, terminalIdsToRemove } from '../domain/build-job';
+import { BuildJobRepository, BuildProjectionRepository } from '../application/ports';
 
 export const BUILDS_FILE = Symbol('BUILDS_FILE');
 
@@ -21,7 +21,7 @@ export function defaultBuildsFile(): string {
 }
 
 @Injectable()
-export class FileBuildJobRepository implements BuildJobRepository {
+export class FileBuildJobRepository implements BuildProjectionRepository {
   private readonly logger = new Logger(FileBuildJobRepository.name);
 
   constructor(@Inject(BUILDS_FILE) private readonly file: string) {}
@@ -77,11 +77,23 @@ export class FileBuildJobRepository implements BuildJobRepository {
   // D2 retention: terminal (succeeded/failed) job'ların en eski (finishedAt) N ötesini sil.
   // queued/running ASLA budanmaz. terminal <= keep ise write YOK (no-op). Atomic writeAll.
   async pruneTerminal(keep: number): Promise<void> {
-    const all = this.readAll();
-    const terminal = all.filter((j) => j.status === 'succeeded' || j.status === 'failed');
-    if (terminal.length <= keep) return;
-    const oldestFirst = terminal.sort((a, b) => (a.finishedAt ?? '').localeCompare(b.finishedAt ?? ''));
-    const remove = new Set(oldestFirst.slice(0, terminal.length - keep).map((j) => j.id));
-    this.writeAll(all.filter((j) => !remove.has(j.id)));
+    const remove = terminalIdsToRemove(this.readAll(), keep);
+    if (remove.length === 0) return;
+    await this.deleteAll(remove);
+  }
+
+  // Boot rebuild tek toplu yazım (issue #12 takip): event'ten gelen job'lar TEK atomic writeAll
+  // ile upsert edilir (delete-missing yok → replika yarışı güvenli; PG adapter ile aynı semantik).
+  async replaceAll(jobs: BuildJob[]): Promise<void> {
+    if (jobs.length === 0) return;
+    const incoming = new Map(jobs.map((j) => [j.id, j]));
+    this.writeAll([...this.readAll().filter((j) => !incoming.has(j.id)), ...jobs]);
+  }
+
+  // Prune koordinasyonu (issue #12 takip): verilen id'lerin projection satırları silinir.
+  async deleteAll(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const remove = new Set(ids);
+    this.writeAll(this.readAll().filter((j) => !remove.has(j.id)));
   }
 }

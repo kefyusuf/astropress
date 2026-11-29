@@ -139,3 +139,31 @@ test('pruneTerminal: failed also pruned (terminal = succeeded + failed)', async 
   await r.pruneTerminal(1);
   assert.deepEqual((await r.findAll()).map((j) => j.id), ['s1']);
 });
+
+// Issue #12 takip: projection koordinasyon metodları.
+test('replaceAll: projection tek toplu yazımla eşlenir (upsert-only)', async () => {
+  const r = repo();
+  await r.save(BuildJob.newQueued('a', NOW));
+  await r.replaceAll([
+    terminal('x', NOW),
+    BuildJob.newQueued('y', NOW),
+  ]);
+  const all = await r.findAll();
+  assert.deepEqual(all.map((j) => j.id).sort(), ['a', 'x', 'y']);
+  assert.equal(all.find((j) => j.id === 'x')?.status, 'succeeded');
+});
+
+test('replaceAll: boş liste no-op', async () => {
+  const r = repo();
+  await r.save(BuildJob.newQueued('a', NOW));
+  await r.replaceAll([]);
+  assert.equal((await r.findAll()).length, 1);
+});
+
+test('deleteAll: hedef satırlar silinir, diğerleri kalır, olmayan no-op', async () => {
+  const r = repo();
+  await r.save(BuildJob.newQueued('a', NOW));
+  await r.save(BuildJob.newQueued('b', NOW));
+  await r.deleteAll(['a', 'yok']);
+  assert.deepEqual((await r.findAll()).map((j) => j.id), ['b']);
+});
