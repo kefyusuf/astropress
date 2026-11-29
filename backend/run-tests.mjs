@@ -16,5 +16,15 @@ function collect(dir) {
 }
 
 const files = collect(join('dist', 'test')).sort();
-const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...files], { stdio: 'inherit' });
+// Suite-level bound (issue #13 takip CI notu): tek test'in hang'i tüm CI'ı sonsuz bekletmesin.
+// Zaman aşımında SIGKILL → kalan log görünür → hang eden spec teşhis edilebilir (fail > sonsuz bekleme).
+const SUITE_TIMEOUT_MS = 15 * 60 * 1000;
+const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...files], {
+  stdio: 'inherit',
+  timeout: SUITE_TIMEOUT_MS,
+  killSignal: 'SIGKILL',
+});
+if (r.signal === 'SIGKILL') {
+  console.error(`\n[run-tests] suite ${SUITE_TIMEOUT_MS / 1000}s içinde bitmedi — SIGKILL (hangi spec'te kaldığı log'daki son testten görülür)`);
+}
 process.exit(r.status ?? 1);

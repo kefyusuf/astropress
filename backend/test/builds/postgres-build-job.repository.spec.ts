@@ -37,7 +37,7 @@ async function teardown(): Promise<void> {
 const terminal = (id: string, fin: string) =>
   BuildJob.newQueued(id, NOW).markRunning(NOW).markSucceeded({ ok: true, exitCode: 0, logTail: 'ok' }, fin);
 
-test('pg projection: save + findById round-trip', async (t) => {
+test('pg projection: save + findById round-trip', { timeout: 20000 }, async (t) => {
   repo = await make().catch((e) => { if (e instanceof SkipTest) { t.skip(e.message); return null; } throw e; });
   if (!repo) return;
   try {
@@ -52,7 +52,7 @@ test('pg projection: save + findById round-trip', async (t) => {
   } finally { await teardown(); }
 });
 
-test('pg projection: upsert + terminal alanlar round-trip', async (t) => {
+test('pg projection: upsert + terminal alanlar round-trip', { timeout: 20000 }, async (t) => {
   repo = await make().catch((e) => { if (e instanceof SkipTest) { t.skip(e.message); return null; } throw e; });
   if (!repo) return;
   try {
@@ -67,7 +67,7 @@ test('pg projection: upsert + terminal alanlar round-trip', async (t) => {
   } finally { await teardown(); }
 });
 
-test('pg projection: replaceAll toplu yazım + deleteAll', async (t) => {
+test('pg projection: replaceAll toplu yazım + deleteAll', { timeout: 20000 }, async (t) => {
   repo = await make().catch((e) => { if (e instanceof SkipTest) { t.skip(e.message); return null; } throw e; });
   if (!repo) return;
   try {
@@ -79,7 +79,7 @@ test('pg projection: replaceAll toplu yazım + deleteAll', async (t) => {
   } finally { await teardown(); }
 });
 
-test('pg projection: pruneTerminal keep-last-N', async (t) => {
+test('pg projection: pruneTerminal keep-last-N', { timeout: 20000 }, async (t) => {
   repo = await make().catch((e) => { if (e instanceof SkipTest) { t.skip(e.message); return null; } throw e; });
   if (!repo) return;
   try {
