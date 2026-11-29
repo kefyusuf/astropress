@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { Pool } from 'pg';
 import { ReadinessState } from '../../src/health/readiness-state';
 import type { EventStore } from '../../src/builds/application/ports';
 import type { PostgresEventStore } from '../../src/builds/infrastructure/postgres-event-store';
@@ -16,11 +17,17 @@ afterEach(() => {
 test('eventStoreProvider (postgres): init fail → store döner + eventStore degraded (boot-safe)', async () => {
   process.env.ASTROPRESS_STORAGE = 'postgres';
   const { eventStoreProvider } = await import('../../src/builds/builds.module');
-  const provider = eventStoreProvider as { useFactory: (url: string, r: ReadinessState) => Promise<EventStore> };
+  const provider = eventStoreProvider as { useFactory: (pool: Pool | null, r: ReadinessState) => Promise<EventStore> };
   const readiness = new ReadinessState();
   // Kapalı port → anında ECONNREFUSED; init catch → warn + degraded, throw YOK.
-  const store = await provider.useFactory('postgres://astropress:astropress@127.0.0.1:1/none', readiness);
-  assert.ok(store, 'degraded boot store instance döndürmeli (brick yok)');
-  assert.equal(readiness.snapshot().components.eventStore, 'degraded');
-  await (store as PostgresEventStore).close();
+  // Paylaşımlı pool (issue #13 takip): factory Pool alır — test kendi kapalı-port pool'unu kurar.
+  const pool = new Pool({ connectionString: 'postgres://astropress:astropress@127.0.0.1:1/none' });
+  try {
+    const store = await provider.useFactory(pool, readiness);
+    assert.ok(store, 'degraded boot store instance döndürmeli (brick yok)');
+    assert.equal(readiness.snapshot().components.eventStore, 'degraded');
+    await (store as PostgresEventStore).close();
+  } finally {
+    await pool.end().catch(() => {});
+  }
 });

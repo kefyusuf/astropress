@@ -1,4 +1,5 @@
 import { Module, Logger } from '@nestjs/common';
+import { Pool } from 'pg';
 import { BUILD_JOB_REPOSITORY, BUILD_RUNNER, BUILD_DISPATCHER, BUILD_CONCURRENCY, EVENT_STORE, EventStore, BUILD_PROJECTION, BuildProjectionRepository } from './application/ports';
 import { BUILDS_FILE, defaultBuildsFile, FileBuildJobRepository } from './infrastructure/file-build-job.repository';
 import { FileEventStore, defaultEventsDir } from './infrastructure/file-event-store';
@@ -9,6 +10,7 @@ import { EventSourcedBuildJobRepository } from './infrastructure/event-sourced-b
 import { ASTROPRESS_ROOT, AstroBuildRunner, defaultRoot } from './infrastructure/astro-build-runner';
 import { BUILD_RETENTION, BuildWorker } from './application/build-worker';
 import { BUILD_QUEUE_LIMIT, EnqueueBuild } from './application/enqueue-build';
+import { BUILD_IDEMPOTENCY, BuildIdempotency } from './application/build-idempotency';
 import { GetBuildJob } from './application/get-build-job';
 import { ListBuildJobs } from './application/list-build-jobs';
 import { BuildsController } from './builds.controller';
@@ -16,7 +18,7 @@ import { REDIS_URL, defaultRedisUrl } from '../infrastructure/redis-connection';
 import { BUILD_QUEUE, createBuildQueue } from './infrastructure/bullmq/build-queue';
 import { BullMqDispatcher } from './infrastructure/bullmq/bullmq-dispatcher';
 import { BullMqBuildWorker } from './infrastructure/bullmq/bullmq-build-worker';
-import { DATABASE_URL } from '../sites/infrastructure/postgres-site.repository';
+import { PG_POOL, PostgresPoolModule } from '../infrastructure/postgres-pool';
 import { HealthModule } from '../health/health.module';
 import { ReadinessState } from '../health/readiness-state';
 import { positiveIntEnv } from './infrastructure/builds-env';
@@ -30,8 +32,8 @@ const storage = process.env.ASTROPRESS_STORAGE;
 export const eventStoreProvider = storage === 'postgres'
   ? {
       provide: EVENT_STORE,
-      useFactory: async (url: string, readiness: ReadinessState): Promise<EventStore> => {
-        const store = new PostgresEventStore(url);
+      useFactory: async (pool: Pool | null, readiness: ReadinessState): Promise<EventStore> => {
+        const store = new PostgresEventStore(pool as Pool);
         try {
           await store.init();
           readiness.set('eventStore', true);
@@ -41,7 +43,7 @@ export const eventStoreProvider = storage === 'postgres'
         }
         return store;
       },
-      inject: [DATABASE_URL, ReadinessState],
+      inject: [PG_POOL, ReadinessState],
     }
   : {
       provide: EVENT_STORE,
@@ -58,8 +60,8 @@ export const eventStoreProvider = storage === 'postgres'
 export const projectionProvider = storage === 'postgres'
   ? {
       provide: BUILD_PROJECTION,
-      useFactory: async (url: string, readiness: ReadinessState): Promise<BuildProjectionRepository> => {
-        const repo = new PostgresBuildJobRepository(url);
+      useFactory: async (pool: Pool | null, readiness: ReadinessState): Promise<BuildProjectionRepository> => {
+        const repo = new PostgresBuildJobRepository(pool as Pool);
         try {
           await repo.init();
           readiness.set('buildProjection', true);
@@ -69,7 +71,7 @@ export const projectionProvider = storage === 'postgres'
         }
         return repo;
       },
-      inject: [DATABASE_URL, ReadinessState],
+      inject: [PG_POOL, ReadinessState],
     }
   : {
       provide: BUILD_PROJECTION,
@@ -92,14 +94,13 @@ const engineProviders = engine === 'bullmq'
 @Module({
   // HealthModule explicit import: standalone BuildsModule boot'unda (builds.module.spec) @Global
   // kayıtlı olmaz → ReadinessState çözülmez. AppModule'da çift import zararsız (Nest dedupe).
-  imports: [HealthModule],
+  imports: [HealthModule, PostgresPoolModule],
   controllers: [BuildsController],
   providers: [
     { provide: BUILDS_FILE, useFactory: () => defaultBuildsFile() },
     { provide: BUILD_WORKSPACE_DIR, useFactory: () => defaultWorkspaceDir() },
     BuildWorkspace,
     { provide: ASTROPRESS_ROOT, useFactory: () => defaultRoot() },
-    { provide: DATABASE_URL, useFactory: () => process.env.DATABASE_URL || '' },
     // Runtime pozitif tam sayı doğrulama (issue #12): negatif/NaN fail-fast.
     { provide: BUILD_QUEUE_LIMIT, useFactory: () => positiveIntEnv('ASTROPRESS_BUILD_QUEUE_LIMIT', 10) },
     { provide: BUILD_RETENTION, useFactory: () => positiveIntEnv('ASTROPRESS_BUILD_RETENTION', 50) },
@@ -109,6 +110,7 @@ const engineProviders = engine === 'bullmq'
     { provide: BUILD_JOB_REPOSITORY, useClass: EventSourcedBuildJobRepository },
     { provide: BUILD_RUNNER, useClass: AstroBuildRunner },
     ...engineProviders,
+    { provide: BUILD_IDEMPOTENCY, useClass: BuildIdempotency },
     EnqueueBuild,
     GetBuildJob,
     ListBuildJobs,

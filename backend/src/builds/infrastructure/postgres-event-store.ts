@@ -9,9 +9,12 @@ import { EventStore } from '../application/ports';
 
 export class PostgresEventStore implements EventStore {
   private readonly pool: Pool;
-  constructor(url: string) {
-    if (!url) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
-    this.pool = new Pool({ connectionString: url });
+  // Paylaşımlı pool (issue #13 takip): string-url = sahibi, Pool = ortak kullanım.
+  private readonly ownsPool: boolean;
+  constructor(urlOrPool: string | Pool) {
+    this.ownsPool = typeof urlOrPool === 'string';
+    if (this.ownsPool && !urlOrPool) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
+    this.pool = typeof urlOrPool === 'string' ? new Pool({ connectionString: urlOrPool }) : urlOrPool;
   }
 
   async init(): Promise<void> {
@@ -19,7 +22,10 @@ export class PostgresEventStore implements EventStore {
     // Var olan deployment'larda kolon ekleyen idempotent migration (issue #12 takip).
     await this.pool.query('ALTER TABLE build_events ADD COLUMN IF NOT EXISTS schema_version INT NOT NULL DEFAULT 1');
   }
-  async close(): Promise<void> { await this.pool.end(); }
+  async close(): Promise<void> {
+    // Paylaşımlı pool (issue #13 takip): yalnız sahibi kapatır.
+    if (this.ownsPool) await this.pool.end();
+  }
 
   async append(streamId: string, events: BuildEvent[], expectedVersion: number): Promise<void> {
     if (events.length === 0) return;

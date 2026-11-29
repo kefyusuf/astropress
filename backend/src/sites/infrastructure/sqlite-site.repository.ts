@@ -45,6 +45,14 @@ export class SqliteSiteRepository implements SiteRepository, OnModuleDestroy {
       .run(site.id, site.name, JSON.stringify([...site.locales]), site.defaultLocale);
   }
 
+  // Atomik insert (issue #13 takip): varsa EZMEZ, false döner — register-site TOCTOU'suz 409 alır.
+  async insertIfAbsent(site: Site): Promise<boolean> {
+    const result = this.db
+      .prepare('INSERT OR IGNORE INTO sites (id, name, locales, default_locale) VALUES (?, ?, ?, ?)')
+      .run(site.id, site.name, JSON.stringify([...site.locales]), site.defaultLocale);
+    return result.changes === 1;
+  }
+
   async findById(id: string): Promise<Site | null> {
     const row = this.db.prepare('SELECT id, name, locales, default_locale FROM sites WHERE id = ?').get(id) as SiteRow | undefined;
     return row ? this.toSite(row) : null;
