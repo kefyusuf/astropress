@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { BuildEvent } from '../domain/build-event';
-import { ConcurrencyError } from '../domain/errors';
+import { BuildValidationError, ConcurrencyError } from '../domain/errors';
 import { EventStore } from '../application/ports';
 
 export const EVENTS_DIR = Symbol('EVENTS_DIR');
@@ -50,6 +50,16 @@ export class FileEventStore implements EventStore {
   }
 
   async append(streamId: string, events: BuildEvent[], expectedVersion: number): Promise<void> {
+    // Batch içi doğrulama (issue #12 takip, postgres store parity): streamId uyuşmazlığı ve
+    // version atlaması yazım ÖNCE reddedilir.
+    events.forEach((e, i) => {
+      if (e.streamId !== streamId) {
+        throw new BuildValidationError(`Event streamId uyuşmazlığı: ${e.streamId} (stream: ${streamId})`);
+      }
+      if (e.version !== expectedVersion + i + 1) {
+        throw new ConcurrencyError(streamId, expectedVersion + i + 1, e.version);
+      }
+    });
     const file = this.file(streamId);
     const current = this.readLines(file).length;
     if (current !== expectedVersion) throw new ConcurrencyError(streamId, expectedVersion, current);
@@ -70,5 +80,17 @@ export class FileEventStore implements EventStore {
       out.push(...this.readLines(path.join(this.dir, name)));
     }
     return out;
+  }
+
+  // Retention koordinasyonu (issue #12 takip): budanan terminal job'ların event stream dosyaları
+  // silinir — restart rebuild'i job'ları diriltemez. Olmayan stream sessizce yoksayılır.
+  async deleteStreams(streamIds: string[]): Promise<void> {
+    for (const id of streamIds) {
+      if (!id) continue;
+      try { fs.unlinkSync(this.file(id)); }
+      catch (err: any) {
+        if (err?.code !== 'ENOENT') throw err;
+      }
+    }
   }
 }

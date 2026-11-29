@@ -1,9 +1,10 @@
 import { Module, Logger } from '@nestjs/common';
-import { BUILD_JOB_REPOSITORY, BUILD_RUNNER, BUILD_DISPATCHER, BUILD_CONCURRENCY, EVENT_STORE, EventStore } from './application/ports';
-import { BUILDS_FILE, defaultBuildsFile } from './infrastructure/file-build-job.repository';
+import { BUILD_JOB_REPOSITORY, BUILD_RUNNER, BUILD_DISPATCHER, BUILD_CONCURRENCY, EVENT_STORE, EventStore, BUILD_PROJECTION, BuildProjectionRepository } from './application/ports';
+import { BUILDS_FILE, defaultBuildsFile, FileBuildJobRepository } from './infrastructure/file-build-job.repository';
 import { FileEventStore, defaultEventsDir } from './infrastructure/file-event-store';
 import { BuildWorkspace, BUILD_WORKSPACE_DIR, defaultWorkspaceDir } from './infrastructure/build-workspace';
 import { PostgresEventStore } from './infrastructure/postgres-event-store';
+import { PostgresBuildJobRepository } from './infrastructure/postgres-build-job.repository';
 import { EventSourcedBuildJobRepository } from './infrastructure/event-sourced-build-job.repository';
 import { ASTROPRESS_ROOT, AstroBuildRunner, defaultRoot } from './infrastructure/astro-build-runner';
 import { BUILD_RETENTION, BuildWorker } from './application/build-worker';
@@ -51,6 +52,31 @@ export const eventStoreProvider = storage === 'postgres'
       inject: [ReadinessState],
     };
 
+// ASTROPRESS_STORAGE storage axis (issue #12 takip): postgres → PostgresBuildJobRepository
+// (paylaşımlı DB projection — split-brain yok); diğer → FileBuildJobRepository (builds.json).
+// H2: factory readiness sinyali yazar (boot-safe catch korunur). Named export: factory seam testi.
+export const projectionProvider = storage === 'postgres'
+  ? {
+      provide: BUILD_PROJECTION,
+      useFactory: async (url: string, readiness: ReadinessState): Promise<BuildProjectionRepository> => {
+        const repo = new PostgresBuildJobRepository(url);
+        try {
+          await repo.init();
+          readiness.set('buildProjection', true);
+        } catch (err) {
+          new Logger('PostgresBuildJobRepository').warn(`init başarısız, devam: ${err instanceof Error ? err.message : String(err)}`);
+          readiness.set('buildProjection', false);
+        }
+        return repo;
+      },
+      inject: [DATABASE_URL, ReadinessState],
+    }
+  : {
+      provide: BUILD_PROJECTION,
+      useFactory: (file: string): BuildProjectionRepository => new FileBuildJobRepository(file),
+      inject: [BUILDS_FILE],
+    };
+
 const engineProviders = engine === 'bullmq'
   ? [
       { provide: REDIS_URL, useFactory: () => defaultRedisUrl() },
@@ -79,6 +105,7 @@ const engineProviders = engine === 'bullmq'
     { provide: BUILD_RETENTION, useFactory: () => positiveIntEnv('ASTROPRESS_BUILD_RETENTION', 50) },
     { provide: BUILD_CONCURRENCY, useFactory: () => positiveIntEnv('ASTROPRESS_BUILD_CONCURRENCY', 1) },
     eventStoreProvider,
+    projectionProvider,
     { provide: BUILD_JOB_REPOSITORY, useClass: EventSourcedBuildJobRepository },
     { provide: BUILD_RUNNER, useClass: AstroBuildRunner },
     ...engineProviders,

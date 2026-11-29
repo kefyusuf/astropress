@@ -100,3 +100,38 @@ test('markDispatchLost queued-dışı state reddeder', () => {
   const running = BuildJob.newQueued('b', NOW).markRunning(NOW);
   assert.throws(() => running.markDispatchLost(NOW), BuildValidationError);
 });
+
+// Aggregate version (issue #12 takip): newQueued → 1, her geçiş +1; versionsuz aggregate geçişi
+// versiyon üretmez (legacy builds.json / test fake'i — event-sourced repo stream uzunluğundan sürer).
+test('newQueued version 1 taşır', () => {
+  assert.equal(BuildJob.newQueued('b', NOW).version, 1);
+});
+
+test('her domain geçişi version+1 taşır', () => {
+  const q = BuildJob.newQueued('b', NOW);
+  const run = q.markRunning(NOW);
+  const ok = run.markSucceeded({ ok: true, exitCode: 0, logTail: 'ok' }, NOW);
+  assert.equal(q.version, 1);
+  assert.equal(run.version, 2);
+  assert.equal(ok.version, 3);
+  assert.equal(q.markDispatchLost(NOW).version, 2);
+  assert.equal(q.markRunning(NOW).markFailed('boom', NOW).version, 3);
+});
+
+test('versionsuz aggregate geçişi version undefined bırakır', () => {
+  const legacy = BuildJob.create({ id: 'b', status: 'queued', createdAt: NOW });
+  assert.equal(legacy.version, undefined);
+  const run = legacy.markRunning(NOW);
+  assert.equal(run.version, undefined);
+  assert.equal(run.status, 'running');
+});
+
+test('create geçersiz version reddeder (negatif / tam sayı değil)', () => {
+  assert.throws(() => BuildJob.create({ id: 'b', status: 'queued', createdAt: NOW, version: -1 }), BuildValidationError);
+  assert.throws(() => BuildJob.create({ id: 'b', status: 'queued', createdAt: NOW, version: 1.5 }), BuildValidationError);
+  assert.throws(() => BuildJob.create({ id: 'b', status: 'queued', createdAt: NOW, version: '1' as never }), BuildValidationError);
+});
+
+test('create version 0 geçerli', () => {
+  assert.equal(BuildJob.create({ id: 'b', status: 'queued', createdAt: NOW, version: 0 }).version, 0);
+});

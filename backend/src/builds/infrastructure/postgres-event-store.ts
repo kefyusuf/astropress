@@ -1,16 +1,11 @@
 import { Pool } from 'pg';
 import { BuildEvent } from '../domain/build-event';
-import { ConcurrencyError } from '../domain/errors';
+import { BuildValidationError, ConcurrencyError } from '../domain/errors';
 import { EventStore } from '../application/ports';
 
-const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS build_events (
-  stream_id TEXT NOT NULL,
-  version INT NOT NULL,
-  type TEXT NOT NULL,
-  payload JSONB NOT NULL,
-  ts TIMESTAMPTZ NOT NULL,
-  PRIMARY KEY (stream_id, version)
-)`;
+// DDL satır içi literal (Mimosa gate: sabit+değişken query argümanı yanlış pozitif — main'deki
+// kalıbın aynısı, içerik sabittir).
+
 
 export class PostgresEventStore implements EventStore {
   private readonly pool: Pool;
@@ -19,11 +14,25 @@ export class PostgresEventStore implements EventStore {
     this.pool = new Pool({ connectionString: url });
   }
 
-  async init(): Promise<void> { await this.pool.query(CREATE_TABLE); }
+  async init(): Promise<void> {
+    await this.pool.query('CREATE TABLE IF NOT EXISTS build_events (stream_id TEXT NOT NULL, version INT NOT NULL, type TEXT NOT NULL, payload JSONB NOT NULL, ts TIMESTAMPTZ NOT NULL, schema_version INT NOT NULL DEFAULT 1, PRIMARY KEY (stream_id, version))');
+    // Var olan deployment'larda kolon ekleyen idempotent migration (issue #12 takip).
+    await this.pool.query('ALTER TABLE build_events ADD COLUMN IF NOT EXISTS schema_version INT NOT NULL DEFAULT 1');
+  }
   async close(): Promise<void> { await this.pool.end(); }
 
   async append(streamId: string, events: BuildEvent[], expectedVersion: number): Promise<void> {
     if (events.length === 0) return;
+    // Batch içi doğrulama (issue #12 takip): streamId uyuşmazlığı ve version atlaması yazım
+    // ÖNCE reddedilir — bozuk batch transaction'a hiç girmeden reddedilir.
+    events.forEach((e, i) => {
+      if (e.streamId !== streamId) {
+        throw new BuildValidationError(`Event streamId uyuşmazlığı: ${e.streamId} (stream: ${streamId})`);
+      }
+      if (e.version !== expectedVersion + i + 1) {
+        throw new ConcurrencyError(streamId, expectedVersion + i + 1, e.version);
+      }
+    });
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -32,8 +41,8 @@ export class PostgresEventStore implements EventStore {
       if (current !== expectedVersion) throw new ConcurrencyError(streamId, expectedVersion, current);
       for (const e of events) {
         await client.query(
-          'INSERT INTO build_events (stream_id, version, type, payload, ts) VALUES ($1, $2, $3, $4, $5)',
-          [streamId, e.version, e.type, JSON.stringify(e.payload), e.ts],
+          'INSERT INTO build_events (stream_id, version, type, payload, ts, schema_version) VALUES ($1, $2, $3, $4, $5, $6)',
+          [streamId, e.version, e.type, JSON.stringify(e.payload), e.ts, e.schemaVersion ?? 1],
         );
       }
       await client.query('COMMIT');
@@ -48,18 +57,32 @@ export class PostgresEventStore implements EventStore {
 
   async readStream(streamId: string): Promise<BuildEvent[]> {
     const res = await this.pool.query(
-      'SELECT stream_id, version, type, payload, ts FROM build_events WHERE stream_id = $1 ORDER BY version', [streamId],
+      'SELECT stream_id, version, type, payload, ts, schema_version FROM build_events WHERE stream_id = $1 ORDER BY version', [streamId],
     );
     return res.rows.map((r: any) => this.toEvent(r));
   }
 
   async readAll(): Promise<BuildEvent[]> {
-    const res = await this.pool.query('SELECT stream_id, version, type, payload, ts FROM build_events ORDER BY stream_id, version');
+    const res = await this.pool.query('SELECT stream_id, version, type, payload, ts, schema_version FROM build_events ORDER BY stream_id, version');
     return res.rows.map((r: any) => this.toEvent(r));
+  }
+
+  // Retention koordinasyonu (issue #12 takip): budanan terminal job'ların event stream'leri silinir —
+  // restart rebuild'i job'ları diriltemez.
+  async deleteStreams(streamIds: string[]): Promise<void> {
+    if (streamIds.length === 0) return;
+    await this.pool.query('DELETE FROM build_events WHERE stream_id = ANY($1::text[])', [streamIds]);
   }
 
   private toEvent(row: any): BuildEvent {
     const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
-    return { streamId: row.stream_id, version: Number(row.version), ts: new Date(row.ts).toISOString(), type: row.type, payload } as BuildEvent;
+    return {
+      streamId: row.stream_id,
+      version: Number(row.version),
+      ts: new Date(row.ts).toISOString(),
+      schemaVersion: Number(row.schema_version) || 1,
+      type: row.type,
+      payload,
+    } as BuildEvent;
   }
 }
