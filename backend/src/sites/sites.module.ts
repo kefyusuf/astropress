@@ -1,11 +1,10 @@
 import { Module } from '@nestjs/common';
-import { Pool } from 'pg';
 import { SITE_REPOSITORY, SiteRepository } from './application/ports';
 import { InMemorySiteRepository } from './infrastructure/in-memory-site.repository';
 import { FileSiteRepository, SITES_FILE, defaultSitesFile } from './infrastructure/file-site.repository';
 import { SqliteSiteRepository, DB_FILE, defaultDbFile } from './infrastructure/sqlite-site.repository';
 import { PostgresSiteRepository } from './infrastructure/postgres-site.repository';
-import { PG_POOL, PostgresPoolModule } from '../infrastructure/postgres-pool';
+import { PG_POOL, PostgresPoolModule, SharedPostgresPool } from '../infrastructure/postgres-pool';
 import { RegisterSite } from './application/register-site';
 import { ConfigureSiteLocales } from './application/configure-site-locales';
 import { GetSite } from './application/get-site';
@@ -20,12 +19,12 @@ import { SitesController } from './sites.controller';
     { provide: DB_FILE, useFactory: () => defaultDbFile() },
     {
       provide: SITE_REPOSITORY,
-      useFactory: async (file: string, dbFile: string, pool: Pool | null): Promise<SiteRepository> => {
+      useFactory: async (file: string, dbFile: string, poolRef: SharedPostgresPool): Promise<SiteRepository> => {
         const mode = process.env.ASTROPRESS_STORAGE;
         if (mode === 'memory') return new InMemorySiteRepository();
         if (mode === 'sqlite') return new SqliteSiteRepository(dbFile);
         if (mode === 'postgres') {
-          const repo = new PostgresSiteRepository(pool as Pool);
+          const repo = new PostgresSiteRepository(poolRef.pool);
           await repo.init();
           return repo;
         }

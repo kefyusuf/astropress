@@ -1,5 +1,4 @@
 import { Module, Logger } from '@nestjs/common';
-import { Pool } from 'pg';
 import { BUILD_JOB_REPOSITORY, BUILD_RUNNER, BUILD_DISPATCHER, BUILD_CONCURRENCY, EVENT_STORE, EventStore, BUILD_PROJECTION, BuildProjectionRepository } from './application/ports';
 import { BUILDS_FILE, defaultBuildsFile, FileBuildJobRepository } from './infrastructure/file-build-job.repository';
 import { FileEventStore, defaultEventsDir } from './infrastructure/file-event-store';
@@ -18,7 +17,7 @@ import { REDIS_URL, defaultRedisUrl } from '../infrastructure/redis-connection';
 import { BUILD_QUEUE, createBuildQueue } from './infrastructure/bullmq/build-queue';
 import { BullMqDispatcher } from './infrastructure/bullmq/bullmq-dispatcher';
 import { BullMqBuildWorker } from './infrastructure/bullmq/bullmq-build-worker';
-import { PG_POOL, PostgresPoolModule } from '../infrastructure/postgres-pool';
+import { PG_POOL, PostgresPoolModule, SharedPostgresPool } from '../infrastructure/postgres-pool';
 import { HealthModule } from '../health/health.module';
 import { ReadinessState } from '../health/readiness-state';
 import { positiveIntEnv } from './infrastructure/builds-env';
@@ -32,8 +31,8 @@ const storage = process.env.ASTROPRESS_STORAGE;
 export const eventStoreProvider = storage === 'postgres'
   ? {
       provide: EVENT_STORE,
-      useFactory: async (pool: Pool | null, readiness: ReadinessState): Promise<EventStore> => {
-        const store = new PostgresEventStore(pool as Pool);
+      useFactory: async (poolRef: SharedPostgresPool, readiness: ReadinessState): Promise<EventStore> => {
+        const store = new PostgresEventStore(poolRef.pool);
         try {
           await store.init();
           readiness.set('eventStore', true);
@@ -60,8 +59,8 @@ export const eventStoreProvider = storage === 'postgres'
 export const projectionProvider = storage === 'postgres'
   ? {
       provide: BUILD_PROJECTION,
-      useFactory: async (pool: Pool | null, readiness: ReadinessState): Promise<BuildProjectionRepository> => {
-        const repo = new PostgresBuildJobRepository(pool as Pool);
+      useFactory: async (poolRef: SharedPostgresPool, readiness: ReadinessState): Promise<BuildProjectionRepository> => {
+        const repo = new PostgresBuildJobRepository(poolRef.pool);
         try {
           await repo.init();
           readiness.set('buildProjection', true);

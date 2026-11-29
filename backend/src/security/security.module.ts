@@ -1,12 +1,11 @@
 import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
-import { Pool } from 'pg';
 import { AGENTS_FILE, FileAgentRegistry, defaultAgentsFile } from './infrastructure/file-agent-registry';
 import { AGENT_REGISTRY, AgentRegistry } from './application/agent-registry';
 import { PostgresAgentRegistry } from './infrastructure/postgres-agent-registry';
 import { PostgresTokenStore } from './infrastructure/postgres-token-store';
-import { PG_POOL, PostgresPoolModule } from '../infrastructure/postgres-pool';
+import { PG_POOL, PostgresPoolModule, SharedPostgresPool } from '../infrastructure/postgres-pool';
 import { IDENTITY_RESOLVER } from './application/identity-resolver';
 import { TOKEN_STORE, TokenStore } from './application/token-store';
 import { TOKEN_STORE_FILE, FileTokenStore, defaultTokenStoreFile } from './infrastructure/file-token-store';
@@ -53,9 +52,9 @@ import { ReadinessState } from '../health/readiness-state';
     { provide: TOKEN_STORE_FILE, useFactory: () => defaultTokenStoreFile() },
     {
       provide: AGENT_REGISTRY,
-      useFactory: async (agentsFile: string, pool: Pool | null, readiness: ReadinessState): Promise<AgentRegistry> => {
+      useFactory: async (agentsFile: string, poolRef: SharedPostgresPool, readiness: ReadinessState): Promise<AgentRegistry> => {
         if (process.env.ASTROPRESS_STORAGE === 'postgres') {
-          const registry = new PostgresAgentRegistry(pool as Pool, agentsFile);
+          const registry = new PostgresAgentRegistry(poolRef.pool, agentsFile);
           await registry.init();
           readiness.set('agents', true); // registry readiness sinyali (issue #16)
           return registry;
@@ -67,9 +66,9 @@ import { ReadinessState } from '../health/readiness-state';
     },
     {
       provide: TOKEN_STORE,
-      useFactory: async (file: string, pool: Pool | null): Promise<TokenStore> => {
+      useFactory: async (file: string, poolRef: SharedPostgresPool): Promise<TokenStore> => {
         if (process.env.ASTROPRESS_STORAGE === 'postgres') {
-          const store = new PostgresTokenStore(pool as Pool);
+          const store = new PostgresTokenStore(poolRef.pool);
           await store.init();
           return store;
         }
