@@ -117,8 +117,8 @@ test('queue full → POST /builds 429 (queue-bound)', async () => {
       if (s.status === 'running') break;
       await new Promise((r) => setTimeout(r, 10));
     }
-    assert.equal((await fetch(`${url}/builds`, { method: 'POST' })).status, 201); // queued depth 1
-    assert.equal((await fetch(`${url}/builds`, { method: 'POST' })).status, 201); // queued depth 2
+    assert.equal((await fetch(`${url}/builds`, { method: 'POST' })).status, 202); // queued depth 1 (issue #13 takip: 202 Accepted)
+    assert.equal((await fetch(`${url}/builds`, { method: 'POST' })).status, 202); // queued depth 2
     const full = await fetch(`${url}/builds`, { method: 'POST' }); // depth 2 >= limit 2
     assert.equal(full.status, 429);
     assert.equal((await full.json()).error, 'BuildQueueFullError');

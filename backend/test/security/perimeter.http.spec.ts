@@ -207,10 +207,10 @@ test('rbac: reader PUT locales → 403 (edit denied)', async () => {
   assert.equal(res.status, 403);
 });
 
-test('rbac: content-studio POST builds → 201 (edit allowed)', async () => {
+test('rbac: content-studio POST builds → 202 (edit allowed)', async () => {
   const url = await boot();
   const res = await send(`${url}/builds`, 'POST', {}, 'content-studio');
-  assert.equal(res.status, 201);
+  assert.equal(res.status, 202); // issue #13 takip: POST /builds 202 Accepted
 });
 
 test('rbac: reader POST builds → 403 (edit denied, resource gap closed)', async () => {
@@ -222,8 +222,8 @@ test('rbac: reader POST builds → 403 (edit denied, resource gap closed)', asyn
 // --- RATE-LIMIT ---
 test('rate-limit: mutation over low limit → 429', async () => {
   const url = await boot({ rateLimit: 2 });
-  assert.equal((await send(`${url}/builds`, 'POST', {}, 'content-studio')).status, 201);
-  assert.equal((await send(`${url}/builds`, 'POST', {}, 'content-studio')).status, 201);
+  assert.equal((await send(`${url}/builds`, 'POST', {}, 'content-studio')).status, 202); // issue #13 takip: 202 Accepted
+  assert.equal((await send(`${url}/builds`, 'POST', {}, 'content-studio')).status, 202);
   assert.equal((await send(`${url}/builds`, 'POST', {}, 'content-studio')).status, 429);
 });
 
@@ -239,7 +239,7 @@ test('rate-limit: per-agent isolation (A throttled, B passes)', async () => {
   await send(`${url}/builds`, 'POST', {}, 'content-studio');
   await send(`${url}/builds`, 'POST', {}, 'content-studio');
   assert.equal((await send(`${url}/builds`, 'POST', {}, 'content-studio')).status, 429);
-  assert.equal((await send(`${url}/builds`, 'POST', {}, 'commerce-bot')).status, 201);
+  assert.equal((await send(`${url}/builds`, 'POST', {}, 'commerce-bot')).status, 202); // issue #13 takip: 202 Accepted
 });
 
 // --- TOKEN MODE (Faz-2+) ---
@@ -283,10 +283,10 @@ test('token mode: GET requires bearer (valid → 200)', async () => {
 
 test('token mode: per-agent rate-limit (bearer)', async () => {
   const url = await boot({ auth: 'token', tokens: TOKENS, rateLimit: 2 });
-  assert.equal((await send(`${url}/builds`, 'POST', {}, undefined, 'astro_cs_token')).status, 201);
-  assert.equal((await send(`${url}/builds`, 'POST', {}, undefined, 'astro_cs_token')).status, 201);
+  assert.equal((await send(`${url}/builds`, 'POST', {}, undefined, 'astro_cs_token')).status, 202); // issue #13 takip: 202 Accepted
+  assert.equal((await send(`${url}/builds`, 'POST', {}, undefined, 'astro_cs_token')).status, 202);
   assert.equal((await send(`${url}/builds`, 'POST', {}, undefined, 'astro_cs_token')).status, 429);
-  assert.equal((await send(`${url}/builds`, 'POST', {}, undefined, 'astro_cb_token')).status, 201);
+  assert.equal((await send(`${url}/builds`, 'POST', {}, undefined, 'astro_cb_token')).status, 202);
 });
 
 test('token mode: empty store → boot-safe, all 401', async () => {
