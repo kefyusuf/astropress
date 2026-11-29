@@ -21,7 +21,7 @@ export class BuildsController {
     // Yapısal tip: express Response taşır ama @types/express declarations gerektirmez.
     @Res({ passthrough: true }) res: { setHeader(name: string, value: string): void },
   ) {
-    const job = await this.enqueueBuild.execute(idempotencyKey);
+    const job = await this.enqueueBuild.execute({ idempotencyKey });
     res.setHeader('Location', '/builds/' + job.id);
     return job;
   }
