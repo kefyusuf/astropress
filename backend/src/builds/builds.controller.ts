@@ -1,5 +1,4 @@
-import { Controller, Get, HttpStatus, Param, Post, Headers, Res } from '@nestjs/common';
-import { Response } from 'express';
+import { Controller, Get, HttpCode, HttpStatus, Param, Post, Headers, Res } from '@nestjs/common';
 import { EnqueueBuild } from './application/enqueue-build';
 import { GetBuildJob } from './application/get-build-job';
 import { ListBuildJobs } from './application/list-build-jobs';
@@ -19,7 +18,8 @@ export class BuildsController {
   @HttpCode(HttpStatus.ACCEPTED)
   async enqueue(
     @Headers('idempotency-key') idempotencyKey: string | undefined,
-    @Res({ passthrough: true }) res: Response,
+    // Yapısal tip: express Response taşır ama @types/express declarations gerektirmez.
+    @Res({ passthrough: true }) res: { setHeader(name: string, value: string): void },
   ) {
     const job = await this.enqueueBuild.execute(idempotencyKey);
     res.setHeader('Location', '/builds/' + job.id);

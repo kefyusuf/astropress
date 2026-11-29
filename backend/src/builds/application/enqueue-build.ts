@@ -16,9 +16,10 @@ export class EnqueueBuild {
     @Inject(BUILD_IDEMPOTENCY) private readonly idempotency: BuildIdempotency,
   ) {}
 
-  async execute(idempotencyKey?: string): Promise<BuildJob> {
+  async execute(input?: { idempotencyKey?: string }): Promise<BuildJob> {
+    const key = input?.idempotencyKey;
     // Idempotency-Key (issue #13 takip): aynı anahtar aynı job'ı döner — duplicate build yok.
-    const existing = idempotencyKey ? await this.idempotency.find(idempotencyKey) : null;
+    const existing = key ? await this.idempotency.find(key) : null;
     if (existing) return existing;
 
     const all = await this.repo.findAll();
@@ -33,12 +34,12 @@ export class EnqueueBuild {
     } catch (err) {
       // Dispatch telafisi (issue #12): Redis hatasında queued yetim kalmasın —
       // projection'da dispatch-lost yazılır; istemci 500 alır ve yeniden deneyebilir.
-      await this.idempotency.forget(idempotencyKey ?? '');
+      await this.idempotency.forget(key ?? '');
       const lost = job.markDispatchLost(new Date().toISOString());
       await this.repo.save(lost).catch(() => {});
       throw err;
     }
-    await this.idempotency.remember(idempotencyKey ?? '', job);
+    await this.idempotency.remember(key ?? '', job);
     return job;
   }
 }
