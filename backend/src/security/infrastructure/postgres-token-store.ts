@@ -12,10 +12,13 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS agent_tokens (
 @Injectable()
 export class PostgresTokenStore implements TokenStore, OnModuleDestroy {
   private readonly pool: Pool;
+  // Paylaşımlı pool (issue #13 takip): string-url = sahibi, Pool = ortak kullanım.
+  private readonly ownsPool: boolean;
 
-  constructor(url: string) {
-    if (!url) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
-    this.pool = new Pool({ connectionString: url });
+  constructor(urlOrPool: string | Pool) {
+    this.ownsPool = typeof urlOrPool === 'string';
+    if (this.ownsPool && !urlOrPool) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
+    this.pool = typeof urlOrPool === 'string' ? new Pool({ connectionString: urlOrPool }) : urlOrPool;
   }
 
   async init(): Promise<void> {
@@ -36,7 +39,7 @@ export class PostgresTokenStore implements TokenStore, OnModuleDestroy {
   }
 
   async close(): Promise<void> {
-    await this.pool.end();
+    if (this.ownsPool) await this.pool.end();
   }
 
   onModuleDestroy(): void {

@@ -11,6 +11,13 @@ export class InMemorySiteRepository implements SiteRepository {
     this.sites.set(site.id, site);
   }
 
+  // Atomik insert (issue #13 takip): varsa EZMEZ, false döner.
+  async insertIfAbsent(site: Site): Promise<boolean> {
+    if (this.sites.has(site.id)) return false;
+    this.sites.set(site.id, site);
+    return true;
+  }
+
   async findById(id: string): Promise<Site | null> {
     return this.sites.get(id) ?? null;
   }

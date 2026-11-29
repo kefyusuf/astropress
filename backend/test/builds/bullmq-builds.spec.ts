@@ -118,7 +118,7 @@ test('bullmq: POST → queue.add → Worker → succeeded (repo mirror)', { skip
   try { await pingRedis(); } catch (e) { if (e instanceof SkipTest) { t.skip(e.message); return; } throw e; }
   const { url } = await boot(new FakeBuildRunner());
   const res = await fetch(`${url}/builds`, { method: 'POST' });
-  assert.equal(res.status, 201); // minor #5: HTTP contract parity — POST 201
+  assert.equal(res.status, 202); // HTTP contract parity — POST 202 Accepted (issue #13 takip)
   const created = await res.json();
   assert.equal(created.status, 'queued');
   const job = await poll(url, created.id);

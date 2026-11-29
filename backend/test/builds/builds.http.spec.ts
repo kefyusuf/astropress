@@ -44,14 +44,35 @@ async function poll(url: string, id: string): Promise<Record<string, unknown>> {
   throw new Error('job terminal statusa ulaşmadı');
 }
 
-test('POST /builds → 201 queued + id', async () => {
+test('POST /builds → 202 Accepted + Location + queued id', async () => {
   const url = await boot(new FakeBuildRunner());
   const res = await fetch(`${url}/builds`, { method: 'POST' });
-  assert.equal(res.status, 201);
+  // 202 + Location (issue #13 takip): iş kabul edildi, alt kaynak GET /builds/:id.
+  assert.equal(res.status, 202);
   const job = await res.json();
   assert.equal(job.status, 'queued');
+  assert.match(res.headers.get('location') ?? '', /\/builds\/[0-9a-f-]+$/, 'Location başlığı job adresi vermeli');
   // crypto.randomUUID (issue #12): restart/replica'da çakışmayan id formatı.
   assert.match(String(job.id), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+});
+
+test('aynı Idempotency-Key → aynı job (duplicate build yok)', async () => {
+  const url = await boot(new FakeBuildRunner());
+  const res1 = await fetch(`${url}/builds`, { method: 'POST', headers: { 'idempotency-key': 'k-1' } });
+  const job1 = await res1.json();
+  const res2 = await fetch(`${url}/builds`, { method: 'POST', headers: { 'idempotency-key': 'k-1' } });
+  const job2 = await res2.json();
+  assert.equal(res2.status, 202);
+  assert.equal(job2.id, job1.id, 'aynı key aynı job id döner');
+  const list = await (await fetch(`${url}/builds`)).json();
+  assert.equal(list.length, 1, 'listede tek job');
+});
+
+test('farklı Idempotency-Key → farklı job', async () => {
+  const url = await boot(new FakeBuildRunner());
+  const job1 = await (await fetch(`${url}/builds`, { method: 'POST', headers: { 'idempotency-key': 'k-a' } })).json();
+  const job2 = await (await fetch(`${url}/builds`, { method: 'POST', headers: { 'idempotency-key': 'k-b' } })).json();
+  assert.notEqual(job2.id, job1.id);
 });
 
 test('POST → GET poll → succeeded', async () => {
@@ -96,8 +117,8 @@ test('queue full → POST /builds 429 (queue-bound)', async () => {
       if (s.status === 'running') break;
       await new Promise((r) => setTimeout(r, 10));
     }
-    assert.equal((await fetch(`${url}/builds`, { method: 'POST' })).status, 201); // queued depth 1
-    assert.equal((await fetch(`${url}/builds`, { method: 'POST' })).status, 201); // queued depth 2
+    assert.equal((await fetch(`${url}/builds`, { method: 'POST' })).status, 202); // queued depth 1 (issue #13 takip: 202 Accepted)
+    assert.equal((await fetch(`${url}/builds`, { method: 'POST' })).status, 202); // queued depth 2
     const full = await fetch(`${url}/builds`, { method: 'POST' }); // depth 2 >= limit 2
     assert.equal(full.status, 429);
     assert.equal((await full.json()).error, 'BuildQueueFullError');

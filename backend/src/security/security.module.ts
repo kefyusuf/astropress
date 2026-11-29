@@ -5,7 +5,7 @@ import { AGENTS_FILE, FileAgentRegistry, defaultAgentsFile } from './infrastruct
 import { AGENT_REGISTRY, AgentRegistry } from './application/agent-registry';
 import { PostgresAgentRegistry } from './infrastructure/postgres-agent-registry';
 import { PostgresTokenStore } from './infrastructure/postgres-token-store';
-import { DATABASE_URL } from '../sites/infrastructure/postgres-site.repository';
+import { PG_POOL, PostgresPoolModule, SharedPostgresPool } from '../infrastructure/postgres-pool';
 import { IDENTITY_RESOLVER } from './application/identity-resolver';
 import { TOKEN_STORE, TokenStore } from './application/token-store';
 import { TOKEN_STORE_FILE, FileTokenStore, defaultTokenStoreFile } from './infrastructure/file-token-store';
@@ -21,6 +21,7 @@ import { ReadinessState } from '../health/readiness-state';
 
 @Module({
   imports: [
+    PostgresPoolModule,
     // forRootAsync factory compile-time çalışır → ASTROPRESS_RATE_LIMIT env override per-test boot'ta etkili.
     // ttl MILLISECONDS (v6). Default 60 mutation/dk/agent/route. E: REDIS_URL set → Redis storage (guard/config değişmez).
     ThrottlerModule.forRootAsync({
@@ -49,12 +50,11 @@ import { ReadinessState } from '../health/readiness-state';
   providers: [
     { provide: AGENTS_FILE, useFactory: () => defaultAgentsFile() },
     { provide: TOKEN_STORE_FILE, useFactory: () => defaultTokenStoreFile() },
-    { provide: DATABASE_URL, useFactory: () => process.env.DATABASE_URL || '' },
     {
       provide: AGENT_REGISTRY,
-      useFactory: async (agentsFile: string, dbUrl: string, readiness: ReadinessState): Promise<AgentRegistry> => {
+      useFactory: async (agentsFile: string, poolRef: SharedPostgresPool, readiness: ReadinessState): Promise<AgentRegistry> => {
         if (process.env.ASTROPRESS_STORAGE === 'postgres') {
-          const registry = new PostgresAgentRegistry(dbUrl, agentsFile);
+          const registry = new PostgresAgentRegistry(poolRef.pool, agentsFile);
           await registry.init();
           readiness.set('agents', true); // registry readiness sinyali (issue #16)
           return registry;
@@ -62,19 +62,19 @@ import { ReadinessState } from '../health/readiness-state';
         readiness.set('agents', true); // file registry: her zaman hazır
         return new FileAgentRegistry(agentsFile);
       },
-      inject: [AGENTS_FILE, DATABASE_URL, ReadinessState],
+      inject: [AGENTS_FILE, PG_POOL, ReadinessState],
     },
     {
       provide: TOKEN_STORE,
-      useFactory: async (file: string, dbUrl: string): Promise<TokenStore> => {
+      useFactory: async (file: string, poolRef: SharedPostgresPool): Promise<TokenStore> => {
         if (process.env.ASTROPRESS_STORAGE === 'postgres') {
-          const store = new PostgresTokenStore(dbUrl);
+          const store = new PostgresTokenStore(poolRef.pool);
           await store.init();
           return store;
         }
         return new FileTokenStore(file);
       },
-      inject: [TOKEN_STORE_FILE, DATABASE_URL],
+      inject: [TOKEN_STORE_FILE, PG_POOL],
     },
     {
       provide: IDENTITY_RESOLVER,

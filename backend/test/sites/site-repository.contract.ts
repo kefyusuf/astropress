@@ -68,6 +68,23 @@ export function runSiteRepositoryContract(
     } finally { await cleanup?.(); }
   });
 
+  // Atomik insert (issue #13 takip): varsa ezmeyip false döner — register TOCTOU'suz 409 alır.
+  test(`[${label}] insertIfAbsent: yoksa true ekler, varsa false EZMEZ`, testOpts, async (t) => {
+    let harness: RepoHarness;
+    try { harness = await makeRepo(); }
+    catch (e) { if (e instanceof SkipTest) { t.skip(e.message); return; } throw e; }
+    const { repo, cleanup } = harness;
+    try {
+      assert.equal(await repo.insertIfAbsent(a), true, 'yeni id eklenir');
+      const changed = Site.create({ id: 'kahve', name: 'Kahve-X', locales: ['en'], defaultLocale: 'en' });
+      assert.equal(await repo.insertIfAbsent(changed), false, 'var olan id ezilmez');
+      const found = await repo.findById('kahve');
+      assert.equal(found?.name, 'Kahve', 'orijinal veri korunur');
+      assert.equal(await repo.insertIfAbsent(b), true, 'başka id eklenir');
+      assert.deepEqual((await repo.findAll()).map((s) => s.id).sort(), ['coffee', 'kahve']);
+    } finally { await cleanup?.(); }
+  });
+
   test(`[${label}] findAll tüm siteleri döner`, testOpts, async (t) => {
     let harness: RepoHarness;
     try { harness = await makeRepo(); }

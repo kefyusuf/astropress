@@ -11,6 +11,7 @@ import { BuildJob } from '../../src/builds/domain/build-job';
 import { BuildQueueFullError } from '../../src/builds/domain/errors';
 import { FakeBuildRunner } from './fake-build-runner';
 import { BuildDispatcher } from '../../src/builds/application/ports';
+import { BuildIdempotency } from '../../src/builds/application/build-idempotency';
 
 const NOW = '2026-11-23T10:00:00.000Z';
 let dir: string;
@@ -20,7 +21,7 @@ function setup(limit: number) {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astropress-enqueue-'));
   const repo = new FileBuildJobRepository(path.join(dir, 'builds.json'));
   const worker = new BuildWorker(repo, new FakeBuildRunner(), 50);
-  const enqueue = new EnqueueBuild(repo, worker, limit);
+  const enqueue = new EnqueueBuild(repo, worker, limit, new BuildIdempotency(repo));
   return { repo, worker, enqueue };
 }
 
@@ -88,7 +89,7 @@ test('execute dispatches job via BuildDispatcher port (seam)', async () => {
   const fakeDispatcher: BuildDispatcher = {
     dispatch: async (j) => { dispatched.push(j); atDispatch = await repo.findById(j.id); },
   };
-  const enqueue = new EnqueueBuild(repo, fakeDispatcher, 10);
+  const enqueue = new EnqueueBuild(repo, fakeDispatcher, 10, new BuildIdempotency(repo));
   const job = await enqueue.execute();
   assert.equal(dispatched.length, 1);
   assert.equal(dispatched[0].id, job.id);
@@ -97,4 +98,32 @@ test('execute dispatches job via BuildDispatcher port (seam)', async () => {
   assert.equal(persisted!.id, job.id);
   assert.equal(persisted!.status, 'queued');
   assert.ok(await repo.findById(job.id), 'repo save dispatch-öncesi');
+});
+
+// Idempotency-Key replay (issue #13 takip): aynı anahtar aynı job, farklı anahtar yeni job.
+test('aynı Idempotency-Key → aynı job (replay), duplicate enqueue yok', async () => {
+  const { repo, enqueue } = setup(10);
+  const first = await enqueue.execute({ idempotencyKey: 'k-1' });
+  const second = await enqueue.execute({ idempotencyKey: 'k-1' });
+  assert.equal(second.id, first.id);
+  assert.equal((await repo.findAll()).length, 1, 'duplicate job oluşmaz');
+});
+
+test('farklı Idempotency-Key → farklı job', async () => {
+  const { enqueue } = setup(10);
+  const a = await enqueue.execute({ idempotencyKey: 'k-a' });
+  const b = await enqueue.execute({ idempotencyKey: 'k-b' });
+  assert.notEqual(a.id, b.id);
+});
+
+test('dispatch-lost → key serbest kalır, aynı key ile retry yeni job üretir', async () => {
+  const { repo, worker, enqueue } = setup(10);
+  const failing = { dispatch: async () => { throw new Error('redis down'); } };
+  Object.assign(enqueue, { dispatcher: failing });
+  await assert.rejects(() => enqueue.execute({ idempotencyKey: 'k-lost' }), /redis down/);
+  const failedId = (await repo.findAll()).find((j) => j.status === 'failed')?.id;
+  Object.assign(enqueue, { dispatcher: worker }); // gerçek dispatcher'a dön — retry başarılı olmalı
+  const retry = await enqueue.execute({ idempotencyKey: 'k-lost' });
+  assert.notEqual(retry.id, failedId);
+  assert.equal(retry.status, 'queued');
 });

@@ -60,8 +60,7 @@ export function readContent(collection, slug) {
 
 export function writeContent(collection, slug, data, body) {
   const p = fileFor(collection, slug);
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, matter.stringify(body || '', data), 'utf8');
+  atomicWrite(p, matter.stringify(body || '', data));
   return p;
 }
 
@@ -84,9 +83,26 @@ export function readJSON(name, fallback) {
   try { return JSON.parse(fs.readFileSync(path.join(STATE, name), 'utf8')); }
   catch { return fallback; }
 }
+
+// Atomic write (issue #13 takip): tmp + rename — crash mid-write truncated dosya bırakmaz.
+// Benzersiz tmp adı: eşzamanlı yazımlar aynı tmp'yi ezemez. rename sonrası tmp yoktur; finally
+// bloğu yalnız rename BAŞARISIZSA kalıntıyı temizler. SYNC tutulur: ops akışları run-to-completion
+// senkron — tek proseste kritik bölüm bu zaten; async lock contract'ı bozar (yazım microtask'a
+// ertelenir). Cross-process torn-file koruması atomic rename'den gelir (MoveFileEx replace atomic).
+function atomicWrite(p, data) {
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const tmp = `${p}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, data, 'utf8');
+    fs.renameSync(tmp, p);
+  } finally {
+    try { fs.unlinkSync(tmp); } catch { /* rename başarılıysa tmp zaten yok */ }
+  }
+}
+
 export function writeJSON(name, obj) {
   ensureState();
-  fs.writeFileSync(path.join(STATE, name), JSON.stringify(obj, null, 2), 'utf8');
+  atomicWrite(path.join(STATE, name), JSON.stringify(obj, null, 2));
 }
 
 // Onay öncesi değişimi yakalamak için ham dosya baytlarının SHA-256'sı (TOCTOU koruması).

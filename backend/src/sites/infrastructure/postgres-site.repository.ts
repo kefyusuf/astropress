@@ -22,10 +22,14 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS sites (
 @Injectable()
 export class PostgresSiteRepository implements SiteRepository, OnModuleDestroy {
   private readonly pool: Pool;
+  // Paylaşımlı pool (issue #13 takip): string-url ile kurulursa pool'un sahibi (kapatır);
+  // Pool ile kurulursa ortak kullanır — kapatma SharedPostgresPool.onApplicationShutdown'ta.
+  private readonly ownsPool: boolean;
 
-  constructor(@Inject(DATABASE_URL) url: string) {
-    if (!url) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
-    this.pool = new Pool({ connectionString: url });
+  constructor(urlOrPool: string | Pool) {
+    this.ownsPool = typeof urlOrPool === 'string';
+    if (this.ownsPool && !urlOrPool) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
+    this.pool = typeof urlOrPool === 'string' ? new Pool({ connectionString: urlOrPool }) : urlOrPool;
   }
 
   // Şema init: factory ve bridge CLI construction sonrası await eder (idempotent).
@@ -39,6 +43,15 @@ export class PostgresSiteRepository implements SiteRepository, OnModuleDestroy {
        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, locales = EXCLUDED.locales, default_locale = EXCLUDED.default_locale`,
       [site.id, site.name, JSON.stringify([...site.locales]), site.defaultLocale],
     );
+  }
+
+  // Atomik insert (issue #13 takip): varsa EZMEZ, false döner — register-site TOCTOU'suz 409 alır.
+  async insertIfAbsent(site: Site): Promise<boolean> {
+    const result = await this.pool.query(
+      'INSERT INTO sites (id, name, locales, default_locale) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING',
+      [site.id, site.name, JSON.stringify([...site.locales]), site.defaultLocale],
+    );
+    return result.rowCount === 1;
   }
 
   async findById(id: string): Promise<Site | null> {
@@ -59,7 +72,7 @@ export class PostgresSiteRepository implements SiteRepository, OnModuleDestroy {
   }
 
   async close(): Promise<void> {
-    await this.pool.end();
+    if (this.ownsPool) await this.pool.end();
   }
 
   onModuleDestroy(): void {

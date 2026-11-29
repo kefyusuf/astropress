@@ -19,10 +19,13 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS agents (
 export class PostgresAgentRegistry implements AgentRegistry, OnModuleDestroy {
   private readonly pool: Pool;
   private readonly seed: Record<string, { name: string; perms: Perms }>;
+  // Paylaşımlı pool (issue #13 takip): string-url = sahibi, Pool = ortak kullanım.
+  private readonly ownsPool: boolean;
 
-  constructor(url: string, agentsFile: string) {
-    if (!url) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
-    this.pool = new Pool({ connectionString: url });
+  constructor(urlOrPool: string | Pool, agentsFile: string) {
+    this.ownsPool = typeof urlOrPool === 'string';
+    if (this.ownsPool && !urlOrPool) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
+    this.pool = typeof urlOrPool === 'string' ? new Pool({ connectionString: urlOrPool }) : urlOrPool;
     this.seed = JSON.parse(fs.readFileSync(agentsFile, 'utf8'));
   }
 
@@ -49,7 +52,7 @@ export class PostgresAgentRegistry implements AgentRegistry, OnModuleDestroy {
   }
 
   async close(): Promise<void> {
-    await this.pool.end();
+    if (this.ownsPool) await this.pool.end();
   }
 
   onModuleDestroy(): void {

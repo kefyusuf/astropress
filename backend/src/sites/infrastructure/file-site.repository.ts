@@ -39,7 +39,20 @@ export class FileSiteRepository implements SiteRepository {
       locales: [...s.locales],
       defaultLocale: s.defaultLocale,
     }));
-    fs.writeFileSync(this.file, JSON.stringify(props, null, 2), 'utf8');
+    // Atomic: tmp + rename (issue #13 takip) — crash mid-write truncated dosya bırakmaz
+    // (builds.json writeAll pattern'i ile aynı).
+    const tmp = `${this.file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(props, null, 2), 'utf8');
+    fs.renameSync(tmp, this.file);
+  }
+
+  // Atomik insert (issue #13 takip): varsa EZMEZ, false döner. Tek-proses sync read-modify-write
+  // → kontrol+yazım atomiktir (run-to-completion).
+  async insertIfAbsent(site: Site): Promise<boolean> {
+    const all = this.readAll();
+    if (all.some((s) => s.id === site.id)) return false;
+    this.writeAll([...all, site]);
+    return true;
   }
 
   async save(site: Site): Promise<void> {

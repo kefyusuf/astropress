@@ -1,28 +1,33 @@
 import { Pool } from 'pg';
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { BuildJob, BuildJobProps, terminalIdsToRemove } from '../domain/build-job';
 import { BuildProjectionRepository } from '../application/ports';
-import { DATABASE_URL } from '../../sites/infrastructure/postgres-site.repository';
 
 // PG projection read-model (issue #12 takip): PG storage modunda EventSourcedBuildJobRepository'nin
 // read/prune arka ucu. builds.json mirror'ının yerini alır — job read-model paylaşımlı DB'de
 // tutulur, multi-replica split-brain yoktur. OCC koordinasyonu event-sourced repo'dadır; bu
-// adapter append sonrası upsert yazar. (Pool konsolidasyonu #13 takibinde.)
+// adapter append sonrası upsert yazar. Pool: paylaşımlı (issue #13 takip) veya test/script'te url.
 
 const CHUNK_SIZE = 500; // 65535 PG param limiti / 9 kolon → güvenli üst sınır
 
 @Injectable()
 export class PostgresBuildJobRepository implements BuildProjectionRepository {
   private readonly pool: Pool;
-  constructor(@Inject(DATABASE_URL) url: string) {
-    if (!url) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
-    this.pool = new Pool({ connectionString: url });
+  // Paylaşımlı pool (issue #13 takip): string-url = sahibi, Pool = ortak kullanım.
+  private readonly ownsPool: boolean;
+  constructor(urlOrPool: string | Pool) {
+    this.ownsPool = typeof urlOrPool === 'string';
+    if (this.ownsPool && !urlOrPool) throw new Error('DATABASE_URL tanımlı değil (ASTROPRESS_STORAGE=postgres)');
+    this.pool = typeof urlOrPool === 'string' ? new Pool({ connectionString: urlOrPool }) : urlOrPool;
   }
 
   async init(): Promise<void> {
     await this.pool.query('CREATE TABLE IF NOT EXISTS build_jobs (id TEXT PRIMARY KEY, status TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, exit_code INT, log_tail TEXT, error TEXT, version INT NOT NULL DEFAULT 0)');
   }
-  async close(): Promise<void> { await this.pool.end(); }
+  async close(): Promise<void> {
+    // Paylaşımlı pool (issue #13 takip): yalnız sahibi kapatır.
+    if (this.ownsPool) await this.pool.end();
+  }
 
   async save(job: BuildJob): Promise<void> {
     await this.pool.query(
