@@ -162,8 +162,20 @@ async function api(req, res, url) {
   if (p === '/api/tasks' && method === 'GET') return sendJson(res, 200, ops.tasks({ status: q.get('status') || undefined }));
   if (seg[1] === 'tasks' && seg.length === 4 && method === 'POST') {
     const id = seg[2];
-    if (seg[3] === 'approve') return sendJson(res, 200, ops.approve({ taskId: id }, 'human', HP));
+    if (seg[3] === 'approve') return sendJson(res, 200, await ops.approve({ taskId: id }, 'human', HP));
     if (seg[3] === 'reject') return sendJson(res, 200, ops.reject({ taskId: id }, 'human', HP));
+  }
+  // Pazaryeri senkronu (yol haritası 8a): alanlar açıkça seçilir ve türleri doğrulanır — gövdeden
+  // başka argüman geçmez; dryRun katı `true` olmalı ("false"/0 gibi bir değer yanlışlıkla gerçek
+  // senkron başlatmasın).
+  if (p === '/api/marketplace/sync' && method === 'POST') {
+    if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') return sendJson(res, 400, { error: 'dryRun boolean olmalı' });
+    if (body.slugs !== undefined && (!Array.isArray(body.slugs) || body.slugs.some((s) => typeof s !== 'string'))) {
+      return sendJson(res, 400, { error: 'slugs string dizisi olmalı' });
+    }
+    return sendJson(res, 200, await ops.marketplaceSync(
+      { marketplace: body.marketplace, dryRun: body.dryRun === true, slugs: body.slugs }, 'human', HP,
+    ));
   }
   if (p === '/api/build' && method === 'POST') return sendJson(res, 200, ops.build('human', HP));
   if (p === '/api/audit' && method === 'GET') return sendJson(res, 200, ops.audit({ limit: Number(q.get('limit')) || 50 }));
