@@ -50,6 +50,17 @@ jobs:
         run: npm ci
       - name: Lint (Biome, issue #16 takip)
         run: npm run lint
+      # Satır sonu kapısı: depo .gitattributes ile LF (`git add` CRLF -> LF dönüştürür). GitHub
+      # API ile yüklenen commit'ler bu dönüşümden geçmez; yanlış biçimde yüklenen bir dosya tüm
+      # dosyayı değiştiriyordu (PR #27/#29'da ~1700 satır salt satır-sonu gürültüsü).
+      - name: Line endings (repo LF, .gitattributes)
+        run: |
+          bad=$(git ls-files --eol | grep -E '^i/(crlf|mixed)' | grep -v 'eol=crlf' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Depoda CRLF/karışık satır sonu bulundu (`git add --renormalize .`):"
+            echo "$bad"
+            exit 1
+          fi
       - name: Security audit (high+ fail, issue #16)
         run: npm audit --audit-level=high && npm --prefix backend audit --audit-level=high
       - name: Typecheck (astro check, issue #14)
