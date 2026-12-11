@@ -1,0 +1,31 @@
+# Satır sonları: depoda tüm metin dosyaları LF.
+#
+# Neden: depoda CRLF ve LF karışıktı (Windows checkout + API ile yüklenen blob'lar). Yanlış
+# biçimde yüklenen bir dosya tüm dosyayı değiştiriyordu (PR #27 ve #29'da ~1700 satır salt
+# satır-sonu gürültüsü). Kural: depo her zaman LF; çalışma ağacı platform ayarına göre
+# (core.autocrlf / core.eol). `git add` CRLF -> LF dönüştürür. API ile yüklenen commit'ler bu
+# dönüşümden geçmez — CI'daki "Line endings" adımı depodaki CRLF/karışık blob'u reddeder.
+* text=auto
+
+# İkili dosyalar: satır sonu dönüşümü ve diff uygulanmaz.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.eot binary
+*.pdf binary
+*.zip binary
+
+# Kabuk betikleri her platformda LF (container'a bind-mount edilen CRLF betik çalışmaz).
+*.sh text eol=lf
+
+# Windows betikleri CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
