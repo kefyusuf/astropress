@@ -258,7 +258,7 @@ opt-in olan builds engine'i (`ASTROPRESS_BUILDS=bullmq`).
 │   └── test/security/        # node:test: registry/policy unit + perimeter HTTP e2e + throttler Redis storage (39)
 ├── admin/index.html          # gerçek yönetim arayüzü (fetch → /api, simülasyon yok)
 ├── test/*.test.mjs           # node:test birim + entegrasyon suite'i (30 kontrol)
-├── .github/workflows/ci.yml  # CI: node 20/22/24 · build · test · smoke
+├── .github/workflows/ci.yml  # CI: node 22/24 · lint · build · test · smoke · coverage
 ├── prototype/index.html      # konsept prototipi (aşağıda)
 ├── .astropress/              # tasks.json (onay kuyruğu) + audit.json + builds.json (build job'ları) — gitignore'lu
 ├── LICENSE                   # MIT
@@ -434,7 +434,7 @@ MCP köprüsü üzerinden yapılır.
 3. ~~Yönetim arayüzünü gerçek backend'e bağlamak (canlı kuyruk, gerçek build)~~ ✔
 4. ~~Rol tabanlı erişim kontrolü (agent yetki matrisi, sunucu tarafı RBAC)~~ ✔
 5. ~~i18n (TR/EN) — içerik çevirileri + `/en/` rotaları + dil değiştirici~~ ✔
-6. ~~Test altyapısı (`node:test`) + CI (node 20/22/24) + MIT lisans + proje kimliği~~ ✔
+6. ~~Test altyapısı (`node:test`) + CI (node 22/24) + MIT lisans + proje kimliği~~ ✔
 7. **Çoklu site registry + yönetim HTTP API** (NestJS backend, P1/P2.1) ✔; **SQLite adapter + seed/export köprüsü** (P2.2a) ✔.
    Depolama varsayılan olarak dosya tabanlı (Markdown + JSON, git-native); `sqlite` + `postgres` opt-in katman olarak eklendi
    (dört adapter aynı contract'tan geçer). Postgres (P2.2b) ✔ — pg.Pool, Docker dev servisi, skip-if-unavailable test.

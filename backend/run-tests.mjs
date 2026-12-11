@@ -19,7 +19,12 @@ const files = collect(join('dist', 'test')).sort();
 // Suite-level bound (issue #13 takip CI notu): tek test'in hang'i tüm CI'ı sonsuz bekletmesin.
 // Zaman aşımında SIGKILL → kalan log görünür → hang eden spec teşhis edilebilir (fail > sonsuz bekleme).
 const SUITE_TIMEOUT_MS = 15 * 60 * 1000;
-const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...files], {
+// Coverage (issue #16 takip): `npm run coverage` → node --experimental-test-coverage pass-through.
+// Yalnız dist/src raporlanır (test dosyaları değil); eşik yok — gate değil, rapor.
+const coverageArgs = process.argv.includes('--coverage')
+  ? ['--experimental-test-coverage', '--test-coverage-include=dist/src/**']
+  : [];
+const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...coverageArgs, ...files], {
   stdio: 'inherit',
   timeout: SUITE_TIMEOUT_MS,
   killSignal: 'SIGKILL',

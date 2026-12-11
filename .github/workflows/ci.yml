@@ -48,6 +48,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Lint (Biome, issue #16 takip)
+        run: npm run lint
       - name: Security audit (high+ fail, issue #16)
         run: npm audit --audit-level=high && npm --prefix backend audit --audit-level=high
       - name: Typecheck (astro check, issue #14)
@@ -62,6 +64,14 @@ jobs:
         run: npm run smoke:http
       - name: Backend deps + tests (NestJS sites slice + registry contract)
         run: npm run backend:ci
+        env:
+          DATABASE_URL: postgres://astropress:astropress@localhost:5432/astropress
+          REDIS_URL: redis://localhost:6379
+      # Coverage raporu (issue #16 takip): eşik yok, gate değil. Tek matrix ayağında koşar
+      # (suite'i tekrar çalıştırır; iki Node sürümünde tekrarına gerek yok).
+      - name: Backend coverage (report, no gate)
+        if: matrix.node == 24
+        run: npm --prefix backend run coverage
         env:
           DATABASE_URL: postgres://astropress:astropress@localhost:5432/astropress
           REDIS_URL: redis://localhost:6379

@@ -4,7 +4,8 @@ import { spawn } from 'node:child_process';
 import net from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ROOT } from './store.mjs';
+import * as store from './store.mjs';
+const { ROOT } = store;
 
 // HTTP sunucusunu ephemeral port'ta spawn et; stdout'tan gerçek port'u parse et.
 // Token modu: smoke, auth'lu transport'u da exercise eder (issue #9).
@@ -37,6 +38,7 @@ const connect = async (agentId) => {
   });
   const client = new Client({ name: 'astropress-smoke-http', version: '0.0.0' });
   await client.connect(transport);
+  cleanup.clients.push(client); // finally'de best-effort kapanır (issue #16 takip)
   return client;
 };
 const call = async (client, name, args = {}) => {
@@ -53,12 +55,34 @@ const distEnPage = (slug) => path.join(ROOT, 'dist', 'en', 'blog', slug, 'index.
 let fail = 0;
 const check = (label, cond) => { console.log((cond ? 'PASS' : 'FAIL') + '  ' + label); if (!cond) fail++; };
 
+// Smoke gerçek content tree üzerinde çalışır: oluşturulan slug'ları ve değiştirilen
+// fiyatı izle; finally'de best-effort geri al (issue #16 takip — smoke-http stdio parity'si:
+// başarısız smoke artık gerçek içerikte yetim taslak/yayınlı kayıt/fiyat bırakmaz).
+const createdSlugs = [];
+const PRODUCT_FILE = path.join(store.CONTENT, 'products', 'ethiopia-yirgacheffe.md');
+const cleanup = { productBackup: null, clients: [] };
+async function cleanupFinally() {
+  for (const c of cleanup.clients) { try { await c.close(); } catch { /* zaten kapalı */ } }
+  try {
+    if (cleanup.productBackup !== null) {
+      // Bayt bayt geri yükle: yeniden serileştirme (matter.stringify) satır sonlarını
+      // değiştirir ve smoke sonrası git status kirli kalırdı (issue #16 takip).
+      fs.writeFileSync(PRODUCT_FILE, cleanup.productBackup);
+      console.log('CLEANUP  ethiopia-yirgacheffe restored (byte-exact)');
+    }
+  } catch { /* içerik yoksa/no-op */ }
+  for (const slug of createdSlugs) {
+    try { store.deleteContent('blog', slug); } catch { /* happy-path'te silinmiş */ }
+  }
+}
+
 try {
   // Guardrail zinciri (operator, publish yetkili → human).
   const op = await connect('operator');
   check('HTTP whoami operator perms', (await call(op, 'whoami')).perms.publish === true);
   const created = await call(op, 'create_content', { collection: 'blog', title: 'HTTP Smoke Yazısı', excerpt: 'HTTP smoke taslağı.' });
   const slug = created.slug;
+  createdSlugs.push(slug);
   check('HTTP create forces draft', created.status === 'draft');
   await call(op, 'run_build');
   check('HTTP guardrail: draft NOT in dist', !fs.existsSync(distPage(slug)));
@@ -76,6 +100,7 @@ try {
   // i18n: EN /en/ altına build, TR'ye sızmaz.
   const en = await call(op, 'create_content', { collection: 'blog', title: 'HTTP EN Post', lang: 'en', translationOf: 'v60-pour-over' });
   const enSlug = en.slug;
+  createdSlugs.push(enSlug);
   const enReq = await call(op, 'request_publish', { collection: 'blog', slug: enSlug });
   await call(op, 'approve_task', { taskId: enReq.taskId });
   await call(op, 'run_build');
@@ -88,14 +113,17 @@ try {
   // RBAC: content-studio (create/edit/delete var, commerce/publish yok).
   const cs = await connect('content-studio');
   check('HTTP RBAC cs create allowed', (await call(cs, 'create_content', { collection: 'blog', title: 'HTTP RBAC Deneme' })).status === 'draft');
+  createdSlugs.push('http-rbac-deneme'); // happy-path'te silinir; failure-path'te finally temizler
   check('HTTP RBAC cs commerce denied', await denied(cs, 'update_content', { collection: 'products', slug: 'ethiopia-yirgacheffe', price: 999 }));
   check('HTTP RBAC cs approve denied', await denied(cs, 'approve_task', { taskId: 'x' }));
   await call(cs, 'delete_content', { collection: 'blog', slug: 'http-rbac-deneme' });
+  createdSlugs.pop();
   await cs.close();
 
   // RBAC: commerce-bot (commerce var, create yok).
   const cb = await connect('commerce-bot');
   check('HTTP RBAC cb create denied', await denied(cb, 'create_content', { collection: 'blog', title: 'X' }));
+  cleanup.productBackup = fs.readFileSync(PRODUCT_FILE); // smoke fiyatı değiştirir, finally bayt bayt geri koyar
   check('HTTP RBAC cb price allowed', (await call(cb, 'update_content', { collection: 'products', slug: 'ethiopia-yirgacheffe', price: 420 })).status === 'published');
   await cb.close();
 
@@ -134,8 +162,10 @@ try {
   // EN translationOf kalıcılığı (stdio parity).
   const op3 = await connect('operator');
   const en2 = await call(op3, 'create_content', { collection: 'blog', title: 'HTTP EN Readback', lang: 'en', translationOf: 'v60-pour-over' });
+  createdSlugs.push(en2.slug);
   check('HTTP i18n EN translationOf persisted', (await call(op3, 'read_content', { collection: 'blog', slug: en2.slug })).data.translationOf === 'v60-pour-over');
   await call(op3, 'delete_content', { collection: 'blog', slug: en2.slug });
+  createdSlugs.pop();
   await op3.close();
 
   // Bozuk request target → 400, sunucu ÇÖKMEZ (regression: new URL try içinde olmalı).
@@ -155,6 +185,7 @@ try {
   } catch { malformedHandled = false; }
   check('HTTP malformed target → 400 + server alive', malformedHandled);
 } finally {
+  await cleanupFinally();
   child.kill();
 }
 

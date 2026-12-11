@@ -10,7 +10,6 @@ import IORedis from 'ioredis';
 import { BUILD_RUNNER } from '../../src/builds/application/ports';
 import { FakeBuildRunner } from './fake-build-runner';
 
-class SkipTest extends Error {}
 const redisUrl = process.env.REDIS_URL;
 const skip = redisUrl ? undefined : 'REDIS_URL tanımlı değil — bullmq readiness testleri atlandı';
 

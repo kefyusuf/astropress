@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 import { Injectable } from '@nestjs/common';
-import { BuildJob, BuildJobProps, terminalIdsToRemove } from '../domain/build-job';
+import { BuildJob, BuildJobProps, BuildStatus, terminalIdsToRemove } from '../domain/build-job';
 import { BuildProjectionRepository } from '../application/ports';
 
 // PG projection read-model (issue #12 takip): PG storage modunda EventSourcedBuildJobRepository'nin
@@ -9,6 +9,19 @@ import { BuildProjectionRepository } from '../application/ports';
 // adapter append sonrası upsert yazar. Pool: paylaşımlı (issue #13 takip) veya test/script'te url.
 
 const CHUNK_SIZE = 500; // 65535 PG param limiti / 9 kolon → güvenli üst sınır
+
+// build_jobs satır şeması (pg driver ham satır tipi).
+interface JobRow {
+  id: string;
+  status: string;
+  created_at: Date | string;
+  started_at: Date | string | null;
+  finished_at: Date | string | null;
+  exit_code: number | null;
+  log_tail: string | null;
+  error: string | null;
+  version: number;
+}
 
 @Injectable()
 export class PostgresBuildJobRepository implements BuildProjectionRepository {
@@ -48,12 +61,12 @@ export class PostgresBuildJobRepository implements BuildProjectionRepository {
 
   async findById(id: string): Promise<BuildJob | null> {
     const res = await this.pool.query('SELECT id, status, created_at, started_at, finished_at, exit_code, log_tail, error, version FROM build_jobs WHERE id = $1', [id]);
-    return res.rows.length === 0 ? null : BuildJob.create(this.toProps(res.rows[0]));
+    return res.rows.length === 0 ? null : BuildJob.create(this.toProps(res.rows[0] as JobRow));
   }
 
   async findAll(): Promise<BuildJob[]> {
     const res = await this.pool.query('SELECT id, status, created_at, started_at, finished_at, exit_code, log_tail, error, version FROM build_jobs ORDER BY created_at');
-    return res.rows.map((r: any) => BuildJob.create(this.toProps(r)));
+    return (res.rows as JobRow[]).map((r) => BuildJob.create(this.toProps(r)));
   }
 
   // Boot rebuild (issue #12 takip): tek toplu yazım — transaction içinde chunk'lı upsert.
@@ -104,10 +117,10 @@ export class PostgresBuildJobRepository implements BuildProjectionRepository {
     await this.deleteAll(remove);
   }
 
-  private toProps(row: any): BuildJobProps {
+  private toProps(row: JobRow): BuildJobProps {
     return {
       id: row.id,
-      status: row.status,
+      status: row.status as BuildStatus,
       createdAt: new Date(row.created_at).toISOString(),
       ...(row.started_at ? { startedAt: new Date(row.started_at).toISOString() } : {}),
       ...(row.finished_at ? { finishedAt: new Date(row.finished_at).toISOString() } : {}),

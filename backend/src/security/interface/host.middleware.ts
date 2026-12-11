@@ -19,8 +19,11 @@ function extraAllowedHosts(): Set<string> {
 
 @Injectable()
 export class HostMiddleware implements NestMiddleware<AgentRequest> {
-  use(req: AgentRequest, res: unknown, next: (error?: any) => void): void {
-    if (process.env.ASTROPRESS_ALLOW_ANY_HOST === '1') return next();
+  use(req: AgentRequest, res: unknown, next: (error?: unknown) => void): void {
+    if (process.env.ASTROPRESS_ALLOW_ANY_HOST === '1') {
+      next();
+      return;
+    }
     const raw = String(req.headers.host || '');
     let host: string;
     if (raw.startsWith('[')) {
