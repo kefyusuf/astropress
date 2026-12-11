@@ -28,6 +28,13 @@ services:
       ASTROPRESS_ADMIN_TOKEN: ${ASTROPRESS_ADMIN_TOKEN:?ASTROPRESS_ADMIN_TOKEN zorunlu (>=16 karakter)}
       ASTROPRESS_ALLOW_ANY_HOST: "1"
       ASTROPRESS_SITE: ${ASTROPRESS_SITE:-}
+      # Pazaryeri senkronu (yol haritası 8a): kimlik bilgisi yalnız ortam değişkeniyle geçer.
+      # Değerleri repoya değil, yerel .env dosyasına ya da kabuk ortamına yazın (.gitignore: .env*).
+      TRENDYOL_SELLER_ID: ${TRENDYOL_SELLER_ID:-}
+      TRENDYOL_API_KEY: ${TRENDYOL_API_KEY:-}
+      TRENDYOL_API_SECRET: ${TRENDYOL_API_SECRET:-}
+      TRENDYOL_BASE_URL: ${TRENDYOL_BASE_URL:-}
+      TRENDYOL_USER_AGENT: ${TRENDYOL_USER_AGENT:-}
     volumes:
       - .:/app
       - /app/node_modules
@@ -69,6 +76,13 @@ services:
       MCP_PORT: "4323"
       MCP_ALLOW_ANY_HOST: "1"
       ASTROPRESS_SITE: ${ASTROPRESS_SITE:-}
+      # Pazaryeri senkronu (yol haritası 8a) — admin servisiyle aynı değişkenler; boşsa araçlar
+      # "yapılandırılmamış" hatası döner, hiçbir ağ çağrısı yapılmaz.
+      TRENDYOL_SELLER_ID: ${TRENDYOL_SELLER_ID:-}
+      TRENDYOL_API_KEY: ${TRENDYOL_API_KEY:-}
+      TRENDYOL_API_SECRET: ${TRENDYOL_API_SECRET:-}
+      TRENDYOL_BASE_URL: ${TRENDYOL_BASE_URL:-}
+      TRENDYOL_USER_AGENT: ${TRENDYOL_USER_AGENT:-}
     volumes:
       - .:/app
       - /app/node_modules
