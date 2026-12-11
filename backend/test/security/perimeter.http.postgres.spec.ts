@@ -61,8 +61,8 @@ async function boot(opts: { auth?: 'header' | 'token'; tokens?: Record<string, s
     await p.query('SELECT 1');
     await p.query('CREATE TABLE IF NOT EXISTS sites (id TEXT PRIMARY KEY, name TEXT NOT NULL, locales TEXT NOT NULL, default_locale TEXT NOT NULL)');
     await p.query('TRUNCATE sites');
+    await p.query('DROP TABLE IF EXISTS agent_tokens'); // FK (→ agents) yüzünden önce agent_tokens
     await p.query('DROP TABLE IF EXISTS agents');
-    await p.query('DROP TABLE IF EXISTS agent_tokens');
   } catch {
     await p.end().catch(() => {});
     throw new SkipTest('Postgres sunucusuna ulaşılamıyor');
@@ -99,8 +99,8 @@ async function boot(opts: { auth?: 'header' | 'token'; tokens?: Record<string, s
     const c = new Pool({ connectionString: url! });
     try {
       await c.query('TRUNCATE sites');
+      await c.query('DROP TABLE IF EXISTS agent_tokens'); // FK (→ agents) yüzünden önce agent_tokens
       await c.query('DROP TABLE IF EXISTS agents');
-      await c.query('DROP TABLE IF EXISTS agent_tokens');
     } finally { await c.end(); }
   };
   return `http://127.0.0.1:${port}`;
@@ -153,5 +153,23 @@ test('cross-instance mint: dış store setHash → çalışan app bearer anında
     try { await external.setHash('content-studio', hashToken('astro_ext')); }
     finally { await external.close(); }
     assert.equal((await send(`${base}/sites`, 'POST', validSite, undefined, 'astro_ext')).status, 201);
+  });
+});
+
+test('postgres token yaşam döngüsü: süresi geçmiş / iptal edilmiş token → 401 (file modu paritesi)', { skip }, async (t) => {
+  await withBoot(t, { auth: 'token', tokens: { 'content-studio': 'astro_cs_pg' } }, async (base) => {
+    assert.equal((await send(`${base}/sites`, 'GET', undefined, undefined, 'astro_cs_pg')).status, 200);
+    const external = new PostgresTokenStore(url!);
+    await external.init();
+    try {
+      await external.setHash('content-studio', hashToken('astro_ttl_pg'), { expiresAt: new Date(Date.now() + 60_000).toISOString() });
+      assert.equal((await send(`${base}/sites`, 'GET', undefined, undefined, 'astro_ttl_pg')).status, 200);
+      await external.setHash('content-studio', hashToken('astro_ttl_pg'), { expiresAt: new Date(Date.now() - 1000).toISOString() });
+      assert.equal((await send(`${base}/sites`, 'GET', undefined, undefined, 'astro_ttl_pg')).status, 401);
+      await external.setHash('content-studio', hashToken('astro_revoked_pg'));
+      assert.equal((await send(`${base}/sites`, 'GET', undefined, undefined, 'astro_revoked_pg')).status, 200);
+      assert.equal(await external.revoke('content-studio'), true);
+      assert.equal((await send(`${base}/sites`, 'GET', undefined, undefined, 'astro_revoked_pg')).status, 401);
+    } finally { await external.close(); }
   });
 });
