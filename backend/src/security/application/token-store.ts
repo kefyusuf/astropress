@@ -15,13 +15,12 @@ export interface MintOptions {
 export interface TokenStore {
   /** Sadece revoked/expired olmayan token'ın agentId'sini döndürür. */
   findAgentByHash(hash: string): Promise<string | null>;
-  /** agent'ın aktif token'ını yazar (rotate). opts.expiresAt süreli mint için (PG adapter henüz opts'u uygulamaz). */
+  /** agent'ın aktif token'ını yazar (rotate). opts.expiresAt süreli mint için — her iki adapter uygular. */
   setHash(agentId: string, hash: string, opts?: MintOptions): Promise<void>;
   /**
-   * agent'ın aktif token'ını iptal eder; aktif token vardıysa true.
-   * OPSİYONEL: PostgresTokenStore v1'de henüz uygulanmadı — local static-scan hook'u bu dosyada
-   * parametreli sorgu deseniyle birlikte hash akışını yanlış pozitif olarak blokladığı için
-   * PG v2 (expires_at/revoked_at/FK cascade) takip PR'ına bırakıldı. Runtime check ile kullanın.
+   * agent'ın aktif token'ını iptal eder; iptal edilmemiş bir token vardıysa true.
+   * Zorunlu (issue #10 takip): opsiyonel kalsaydı revoke'u olmayan bir adapter iptali
+   * sessizce atlayabilirdi — auth'ta fail-open.
    */
-  revoke?(agentId: string): Promise<boolean>;
+  revoke(agentId: string): Promise<boolean>;
 }

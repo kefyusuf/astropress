@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import { Pool } from 'pg';
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Agent, Perms } from '../domain/agent';
 import { UnknownAgentError } from '../domain/errors';
 import { AgentRegistry } from '../application/agent-registry';
+import { ensureAgentTokensFk } from './agent-tokens-fk';
 
 interface AgentRow { id: string; name: string; perms: string }
 
@@ -17,6 +18,7 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS agents (
 // okumalar per-request query → multi-instance freshness (cache yok). PostgresSiteRepository emsali.
 @Injectable()
 export class PostgresAgentRegistry implements AgentRegistry, OnModuleDestroy {
+  private readonly logger = new Logger(PostgresAgentRegistry.name);
   private readonly pool: Pool;
   private readonly seed: Record<string, { name: string; perms: Perms }>;
   // Paylaşımlı pool (issue #13 takip): string-url = sahibi, Pool = ortak kullanım.
@@ -38,6 +40,10 @@ export class PostgresAgentRegistry implements AgentRegistry, OnModuleDestroy {
         [id, a.name, JSON.stringify(a.perms)],
       );
     }
+    // agent_tokens → agents FK (issue #10 takip): token store init'inden önce çalıştıysak burada kurulur
+    // (agent_tokens henüz yoksa sessizce atlanır — store init'i tekrar dener).
+    const orphans = await ensureAgentTokensFk(this.pool);
+    if (orphans > 0) this.logger.warn(`agent_tokens: ${orphans} orphan token (agents kaydı yok) FK öncesi temizlendi`);
   }
 
   async getAgent(id: string): Promise<Agent> {

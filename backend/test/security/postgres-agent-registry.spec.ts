@@ -30,7 +30,7 @@ async function freshRegistry(file: string): Promise<PostgresAgentRegistry> {
   try {
     await p.query('SELECT 1');
     await p.query('CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, perms TEXT NOT NULL)');
-    await p.query('TRUNCATE agents');
+    await p.query('TRUNCATE agents CASCADE'); // FK agent_tokens → agents: CASCADE olmadan reddedilir
   } catch {
     await p.end().catch(() => {});
     throw new SkipTest('Postgres sunucusuna ulaşılamıyor');

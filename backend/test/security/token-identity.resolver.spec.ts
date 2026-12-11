@@ -23,6 +23,7 @@ class StubTokenStore implements TokenStore {
     return null;
   }
   async setHash(agentId: string, hash: string): Promise<void> { this.map.set(agentId, hash); }
+  async revoke(): Promise<boolean> { return false; }
 }
 
 let dir: string;
