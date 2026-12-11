@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,6 +8,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-store-'));
 process.env.ASTROPRESS_CONTENT = path.join(tmp, 'content');
 process.env.ASTROPRESS_STATE = path.join(tmp, 'state');
 const store = await import('../mcp/store.mjs');
+
+// Temp izolasyon temizliği (issue #16 takip): suite sonunda temp dizin kalkar.
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best-effort */ } });
 
 test('slugify: Türkçe karakterleri dönüştürür', () => {
   assert.equal(store.slugify('Köz Kahve'), 'koz-kahve');

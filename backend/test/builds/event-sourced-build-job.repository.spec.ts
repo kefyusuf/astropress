@@ -124,7 +124,7 @@ test('stale version\u0027lı yasadışı geçiş → ConcurrencyError (version �
 });
 
 test('FULL RECOVERY: projection silinse bile init eventlerden rebuild eder', async () => {
-  const { repo, projection } = make();
+  const { repo } = make();
   await saveTerminal(repo, 'b1', NOW);
   fs.rmSync(path.join(dir, 'builds.json'), { force: true });
   const store = new FileEventStore(path.join(dir, 'events'));

@@ -33,8 +33,10 @@
     "smoke:http": "node mcp/smoke-http.mjs",
     "test": "node --test test/auth.test.mjs test/ops.test.mjs test/store.test.mjs test/http.admin.test.mjs",
     "backend:ci": "npm --prefix backend ci && npm --prefix backend test",
-    "ci": "npm run build && npm test && npm run smoke && npm run smoke:http && npm run backend:ci",
-    "check": "astro check"
+    "backend:coverage": "npm --prefix backend run coverage",
+    "ci": "npm run lint && npm run build && npm test && npm run smoke && npm run smoke:http && npm run backend:ci",
+    "check": "astro check",
+    "lint": "biome check mcp test backend/src backend/test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
@@ -49,6 +51,7 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
+    "@biomejs/biome": "2.6.9",
     "typescript": "^6.0.3"
   }
 }

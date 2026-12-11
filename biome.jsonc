@@ -1,0 +1,62 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+	// Formatter KAPALI (issue #16 takip kararı): mevcut kodda toplu format diff'i istemiyoruz;
+	// yalnız linter açık. Formatter sonradan ayrı PR ile devreye alınabilir.
+	"formatter": {
+		"enabled": false
+	},
+	"javascript": {
+		// NestJS DI param dekoratörleri (@Inject/@Param/@Headers): explicit açık gerekli.
+		"parser": {
+			"unsafeParameterDecoratorsEnabled": true
+		},
+		"globals": ["Bun"]
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"correctness": {
+				// mcp/*.mjs script'leri + backend test'leri: unused uyarı seviyesinde (error değil).
+				"noUnusedImports": "warn",
+				"noUnusedVariables": "warn",
+				"noUnusedFunctionParameters": "warn"
+			},
+			"suspicious": {
+				// any politikası: @types/express declarations yok (middleware Request tipleri) +
+				// test fake'leri — warn; sıkılaştırma ayrı takipte.
+				"noExplicitAny": "warn",
+				// hasOwnProperty.call: backend lib ES2021 (lib yükseltmesi fetch test tiplerini
+				// bozuyor) — Object.hasOwn önerisi warn; lib ES2022'ye taşınınca kapatılabilir.
+				"noPrototypeBuiltins": "warn"
+			},
+			"style": {
+				// non-null assertion (job!.markRunning) bu kod tabanında idiomatik — warn.
+				"noNonNullAssertion": "warn",
+				// useTemplate fix'i UNSAFE kategorisinde — bulk unsafe fix run'ı param-property
+				// rename'leriyle kırıcıydı; style kuralları warn'a çekildi (lint gate'i gerçek
+				// hatalarda kırılır, stil ayrıntıları bilinen-uyarı kalır).
+				"useTemplate": "warn",
+				// useImportType KAPALI (bilinçli): backend emitDecoratorMetadata ile derleniyor.
+				// Autofix'in `import type` dönüşümü design:paramtypes metadata'sını Object'e
+				// çevirir ve NestJS constructor DI'ı çalışma zamanında bozar (derleme hatası
+				// vermez; @Optional parametreler sessizce undefined olur). `biome check --write`
+				// bu dönüşümü yeniden yapmasın.
+				"useImportType": "off"
+			}
+		}
+	},
+	"assist": {
+		"enabled": false
+	},
+	"files": {
+		"includes": [
+			"mcp/**",
+			"test/**",
+			"backend/src/**",
+			"backend/test/**",
+			"docs/**"
+		]
+	},
+	"overrides": []
+}

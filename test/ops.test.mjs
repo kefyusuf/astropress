@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,6 +9,9 @@ process.env.ASTROPRESS_CONTENT = path.join(tmp, 'content');
 process.env.ASTROPRESS_STATE = path.join(tmp, 'state');
 const store = await import('../mcp/store.mjs');
 const ops = await import('../mcp/ops.mjs');
+
+// Temp izolasyon temizliği (issue #16 takip): suite sonunda temp dizin kalkar.
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best-effort */ } });
 
 const FULL = { create: true, edit: true, delete: true, commerce: true, publish: true, build: true };
 const STUDIO = { create: true, edit: true, delete: true, commerce: false, publish: false, build: false };

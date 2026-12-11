@@ -32,7 +32,8 @@ const check = (label, cond) => { console.log((cond ? 'PASS' : 'FAIL') + '  ' + l
 // fiyatı izle; finally'de best-effort geri al (issue #16 — başarısız smoke artık
 // gerçek içerikte yetim taslak/yayınlı kayıt/fiyat bırakmaz).
 const createdSlugs = [];
-const cleanup = { price: null, clients: [] };
+const PRODUCT_FILE = path.join(store.CONTENT, 'products', 'ethiopia-yirgacheffe.md');
+const cleanup = { productBackup: null, clients: [] };
 function trackCleanup(client) {
   cleanup.clients.push(client);
   return client;
@@ -40,10 +41,11 @@ function trackCleanup(client) {
 async function cleanupFinally() {
   for (const c of cleanup.clients) { try { await c.close(); } catch { /* zaten kapalı */ } }
   try {
-    if (cleanup.price !== null) {
-      const before = store.readContent('products', 'ethiopia-yirgacheffe');
-      await store.writeContent('products', 'ethiopia-yirgacheffe', { ...before.data, price: cleanup.price }, before.body);
-      console.log('CLEANUP  ethiopia-yirgacheffe price restored');
+    if (cleanup.productBackup !== null) {
+      // Bayt bayt geri yükle: yeniden serileştirme (matter.stringify) satır sonlarını
+      // değiştirir ve smoke sonrası git status kirli kalırdı (issue #16 takip).
+      fs.writeFileSync(PRODUCT_FILE, cleanup.productBackup);
+      console.log('CLEANUP  ethiopia-yirgacheffe restored (byte-exact)');
     }
   } catch { /* içerik yoksa/no-op */ }
   for (const slug of createdSlugs) {
@@ -122,8 +124,7 @@ try {
   // RBAC: commerce-bot (commerce var, create yok).
   const cb = trackCleanup(await connect('commerce-bot'));
   check('RBAC commerce-bot create denied', await denied(cb, 'create_content', { collection: 'blog', title: 'X' }));
-  const before = await call(cb, 'read_content', { collection: 'products', slug: 'ethiopia-yirgacheffe' });
-  cleanup.price = before.data.price; // smoke değiştirir, finally geri koyar (issue #16)
+  cleanup.productBackup = fs.readFileSync(PRODUCT_FILE); // smoke fiyatı değiştirir, finally bayt bayt geri koyar
   check('RBAC commerce-bot price allowed', (await call(cb, 'update_content', { collection: 'products', slug: 'ethiopia-yirgacheffe', price: 420 })).status === 'published');
   await cb.close();
 

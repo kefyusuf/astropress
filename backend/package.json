@@ -16,6 +16,7 @@
     "export": "node dist/src/scripts/bridge.js export",
     "token:mint": "node dist/src/scripts/token-mint.js",
     "test": "npm run build:test && node run-tests.mjs",
+    "coverage": "npm run build:test && node run-tests.mjs --coverage",
     "build:test": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

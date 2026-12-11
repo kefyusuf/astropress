@@ -6,6 +6,16 @@ import { EventStore } from '../application/ports';
 // DDL satır içi literal (Mimosa gate: sabit+değişken query argümanı yanlış pozitif — main'deki
 // kalıbın aynısı, içerik sabittir).
 
+// build_events satır şeması (pg driver ham satır tipi).
+interface EventRow {
+  stream_id: string;
+  version: number;
+  type: string;
+  payload: unknown;
+  ts: Date | string;
+  schema_version: number;
+}
+
 
 export class PostgresEventStore implements EventStore {
   private readonly pool: Pool;
@@ -52,9 +62,9 @@ export class PostgresEventStore implements EventStore {
         );
       }
       await client.query('COMMIT');
-    } catch (err: any) {
+    } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
-      if (err?.code === '23505') throw new ConcurrencyError(streamId, expectedVersion);
+      if ((err as NodeJS.ErrnoException)?.code === '23505') throw new ConcurrencyError(streamId, expectedVersion);
       throw err;
     } finally {
       client.release();
@@ -65,12 +75,12 @@ export class PostgresEventStore implements EventStore {
     const res = await this.pool.query(
       'SELECT stream_id, version, type, payload, ts, schema_version FROM build_events WHERE stream_id = $1 ORDER BY version', [streamId],
     );
-    return res.rows.map((r: any) => this.toEvent(r));
+    return (res.rows as EventRow[]).map((r) => this.toEvent(r));
   }
 
   async readAll(): Promise<BuildEvent[]> {
     const res = await this.pool.query('SELECT stream_id, version, type, payload, ts, schema_version FROM build_events ORDER BY stream_id, version');
-    return res.rows.map((r: any) => this.toEvent(r));
+    return (res.rows as EventRow[]).map((r) => this.toEvent(r));
   }
 
   // Retention koordinasyonu (issue #12 takip): budanan terminal job'ların event stream'leri silinir —
@@ -80,7 +90,7 @@ export class PostgresEventStore implements EventStore {
     await this.pool.query('DELETE FROM build_events WHERE stream_id = ANY($1::text[])', [streamIds]);
   }
 
-  private toEvent(row: any): BuildEvent {
+  private toEvent(row: EventRow): BuildEvent {
     const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
     return {
       streamId: row.stream_id,
