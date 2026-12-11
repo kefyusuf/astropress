@@ -11,9 +11,9 @@ bir eklenti değil. Yanında, ürün hissini doğrulamak için tek dosyalık kon
 
 > **Durum: çalışan, test edilmiş v1.** İçerik Markdown + content collections olarak durur, `astro build`
 > gerçek statik çıktı üretir (TR + `/en/`), MCP sunucusu ve HTTP admin arayüzü aynı guardrail'lerle gerçek
-> CRUD + onay akışı işletir. 67 birim/entegrasyon testi + 47 uçtan uca smoke kontrolü + NestJS backend
+> CRUD + onay akışı işletir. 108 birim/entegrasyon testi + 47 uçtan uca smoke kontrolü + NestJS backend
 > (365 test) + CI. MIT lisanslı.
-> Pazaryeri senkronu henüz yok (gerçek API kimliği gerektirir — yol haritasındaki tek açık madde).
+> Trendyol fiyat/stok senkronu altyapısı hazır (guardrail'li); canlı anahtarla doğrulama bekliyor (yol haritası 8a).
 
 ## Neden bu konsept?
 
@@ -30,14 +30,15 @@ bir eklenti değil. Yanında, ürün hissini doğrulamak için tek dosyalık kon
   MCP istemcisi (Qoder / Claude / kendi agent'ınız)      Tarayıcı (admin)
             │                                                  │
             ▼                                                  ▼
-  mcp/server.mjs (12 tool, stdio)                    mcp/http.mjs (/api · token ile)
+  mcp/server.mjs (14 tool, stdio)                    mcp/http.mjs (/api · token ile)
             └──────────────────────┬───────────────────────────┘
                                    ▼
               mcp/ops.mjs — TEK guardrail + RBAC kaynağı
-              create → draft · yayın = insan onayı · yetki matrisi · audit
+              create → draft · yayın = insan onayı · pazaryeri fiyatı = insan onayı · yetki matrisi · audit
                                    ▼
               mcp/store.mjs — Markdown içerik + JSON state
               src/content/*.md · .astropress/{tasks,audit}.json
+              mcp/marketplaces/ — Trendyol fiyat/stok adaptörü (kimlik: yalnız env)
                                    ▼
               astro build → dist/ (yalnız published, dile göre ayrık)
               TR rotaları (/) + EN rotaları (/en/)
@@ -51,7 +52,7 @@ MCP ve HTTP **aynı `ops.mjs`'yi** çağırır; guardrail tek kaynakta, iki aray
 npm install          # astro, @modelcontextprotocol/sdk, gray-matter, zod
 ASTROPRESS_ADMIN_TOKEN='<en az 16 karakter>' npm run admin   # http://127.0.0.1:4322 — yönetim arayüzü (token zorunlu)
 npm run build        # astro build → dist/ (yalnız published içerik)
-npm test             # birim + entegrasyon testleri (67 kontrol)
+npm test             # birim + entegrasyon testleri (108 kontrol)
 npm run smoke        # uçtan uca guardrail + RBAC + i18n (23 kontrol, gerçek build'lerle)
 npm run lint         # Biome lint (backend + mcp + test)
 ```
@@ -66,7 +67,8 @@ npm run lint         # Biome lint (backend + mcp + test)
 | `npm run mcp` | MCP stdio sunucusu (agent köprüsü) |
 | `npm run mcp:http` | MCP Streamable HTTP sunucusu (`127.0.0.1:4323`, P2.3) |
 | `npm run admin` | Yönetim arayüzü + `/api` (`127.0.0.1:4322`, `ASTROPRESS_ADMIN_TOKEN` zorunlu); site önizlemesi ayrı origin (`127.0.0.1:4324`) |
-| `npm test` | `node:test` birim + entegrasyon (67 kontrol, izole) |
+| `npm run marketplace` | Pazaryeri CLI (Trendyol): `check` / `plan` / `sync` / `approve` — kimlik yalnız ortam değişkeninden |
+| `npm test` | `node:test` birim + entegrasyon (108 kontrol, izole) |
 | `npm run smoke` | Uçtan uca guardrail + RBAC + i18n (23 kontrol, gerçek build) |
 | `npm run smoke:http` | HTTP transport uçtan uca smoke (24 kontrol, gerçek build) |
 | `npm run lint` | Biome lint (`mcp`, `test`, `backend/src`, `backend/test`) — kapı yalnız hatada kırılır |
@@ -87,6 +89,8 @@ docker compose down
 - **Config tek kaynak:** `sites.json` web/admin'e **read-only** mount edilir; tek yazar `backend`. Config sahipliği container seviyesinde de korunur.
 - **State ayrı:** `.astropress/` (audit/tasks) admin'e read-write; config ile karışmaz.
 - `ASTROPRESS_SITE` ile site seçilir (boşsa ilk site); `HOST=0.0.0.0` admin'i container dışına açar.
+- Trendyol kimlik bilgileri (`TRENDYOL_*`) `admin` ve `mcp-http` servislerine ortamdan geçer; tanımsızsa pazaryeri
+  araçları "yapılandırılmamış" hatası döner ve hiçbir ağ çağrısı yapmaz ("Pazaryeri senkronu" bölümü).
 - `backend` servisi NestJS HTTP API'sini `3000` portunda sunar (`PORT` ile değişir); `sites.json`'a tek yazar odur.
 - **Bağımlılık değişince** `docker compose up --build -V`: anonymous `node_modules` volume'leri imajdan yenilenir; yoksa eski volume yeni paketleri maskeler (ör. `platform-express` → "No driver (HTTP)" hatası).
 
@@ -240,7 +244,7 @@ opt-in olan builds engine'i (`ASTROPRESS_BUILDS=bullmq`).
 │   ├── content.config.ts     # blog / products / pages collection şemaları (zod)
 │   ├── content/              # Markdown içerik (frontmatter = CMS alanları)
 │   │   ├── blog/             # yazılar (TR + EN)
-│   │   ├── products/         # ürünler (price, stock; TR + EN)
+│   │   ├── products/         # ürünler (price, stock; barcode? pazaryeri eşlemesi; TR + EN)
 │   │   └── pages/            # sabit sayfalar (TR + EN)
 │   ├── layouts/Base.astro    # header / footer / meta + TR|EN dil değiştirici
 │   ├── lib/i18n.ts           # dil filtreleri, çeviri eşleşmesi, dil başına rota href'leri
@@ -249,10 +253,12 @@ opt-in olan builds engine'i (`ASTROPRESS_BUILDS=bullmq`).
 ├── mcp/
 │   ├── ops.mjs               # TEK guardrail + RBAC kaynağı: tüm iş mantığı (MCP + HTTP paylaşır)
 │   ├── auth.mjs              # agent kimliği (env) + yetki matrisi (kök agents.json'ı ROOT üzerinden okur)
-│   ├── factory.mjs           # createMcpServer(agent) — 12 tool kaydı (stdio + HTTP paylaşır)
+│   ├── factory.mjs           # createMcpServer(agent) — 14 tool kaydı (stdio + HTTP paylaşır)
 │   ├── server.mjs            # MCP stdio entrypoint (factory kullanır, ince katman)
 │   ├── http.mjs              # admin arayüzü + /api (token zorunlu, CSRF, CSP) — 127.0.0.1:4322; site önizlemesi ayrı origin (:4324)
 │   ├── http-server.mjs       # MCP Streamable HTTP transport + stateful session (127.0.0.1:4323)
+│   ├── marketplaces/         # Trendyol fiyat/stok adaptörü + env yapılandırması (yol haritası 8a)
+│   ├── marketplace-cli.mjs   # canlı doğrulama / operasyon CLI'ı: check · plan · sync · approve
 │   ├── store.mjs             # Markdown okuma/yazma, slug, state, audit
 │   ├── smoke.mjs             # SDK istemcisiyle uçtan uca + RBAC + i18n testi (23 kontrol)
 │   └── smoke-http.mjs        # HTTP transport uçtan uca smoke (24 kontrol)
@@ -276,7 +282,8 @@ opt-in olan builds engine'i (`ASTROPRESS_BUILDS=bullmq`).
 │   ├── test/health/          # node:test: healthz/readyz HTTP e2e + readiness state (9)
 │   └── test/*.spec.ts        # di-metadata (NestJS DI guard'ı) + graceful shutdown (3)
 ├── admin/index.html          # gerçek yönetim arayüzü (fetch → /api, simülasyon yok)
-├── test/*.test.mjs           # node:test birim + entegrasyon suite'i (67 kontrol: auth · ops · store · http.admin · http-server · contrast)
+├── test/*.test.mjs           # node:test birim + entegrasyon suite'i (108 kontrol: auth · ops · store · http.admin · http-server · contrast · marketplace.trendyol · marketplace.ops)
+├── test/helpers/             # sahte Trendyol sunucusu (sözleşme testleri; gerçek pazaryerisine çağrı yok)
 ├── .github/workflows/ci.yml  # CI: node 22/24 · lint · satır-sonu kapısı · audit · astro check · build · test · smoke · smoke:http · backend:ci · coverage raporu
 ├── prototype/index.html      # konsept prototipi (aşağıda)
 ├── .astropress/              # tasks.json (onay kuyruğu) + audit.json + builds.json (build job'ları) — gitignore'lu
@@ -291,7 +298,8 @@ Her kayıt bir Markdown dosyası; frontmatter şeması `src/content.config.ts` i
 - Ortak alanlar: `title`, `status` (`draft | review | published`, varsayılan `draft`), `author`,
   `excerpt`, `date`, `seoTitle`, `seoDesc`, `lang` (`tr | en`, varsayılan `tr`), `translationOf`
   (karşı dildeki kaydın slug'ı).
-- `products` ek alanları: `price`, `stock`.
+- `products` ek alanları: `price`, `stock`; pazaryeri eşlemesi için isteğe bağlı `barcode` ve `stockCode`
+  (yol haritası 8a — barkod araçlardan değil, yalnız dosya/git üzerinden değiştirilir).
 - Rotalar `getStaticPaths` içinde **yalnız `status === 'published'`** kayıtları üretir:
   taslaklar derlemeye girmez, URL'leri 404 döner.
 
@@ -322,10 +330,12 @@ kendi agent'ınız) bağlanıp siteyi gerçek tool çağrılarıyla yönetir.
 | `update_content` | Başlık / gövde / SEO / dil günceller (`edit`); fiyat/stok `commerce` yetkisi ister — **status şemada yok** |
 | `delete_content` | Kaydı siler (`delete` yetkisi) |
 | `request_publish` | Yayın isteğini onay kuyruğuna yazar (`approval` görevi) |
-| `approve_task` | **İnsan** onayı (`publish` yetkisi): görevi kapatır, içeriği `published` yapar |
+| `approve_task` | **İnsan** onayı (`publish` yetkisi): yayın görevinde içeriği `published` yapar; pazaryeri fiyat görevinde onaylı fiyatları gönderir |
 | `reject_task` | İsteği reddeder (`publish` yetkisi), içerik taslak kalır |
 | `list_tasks` | Onay kuyruğu / görev geçmişi |
 | `run_build` | Gerçek `astro build` çalıştırır, çıktıyı özetler (`build` yetkisi) |
+| `marketplace_sync` | Ürün fiyat/stokunu pazaryeriyle karşılaştırır; `dryRun` yalnız fark planı verir. Stok itme `commerce` ister; fiyat farkı onay kuyruğuna düşer |
+| `marketplace_check` | Pazaryeri bağlantısı + kimlik doğrulaması (salt okunur tek istek; `edit` yetkisi) |
 | `audit_log` | İnsan + agent eylemlerinin denetim kaydı (reddedilenler dahil) |
 
 Guardrail modeli (kod düzeyinde, sözle değil):
@@ -337,6 +347,9 @@ Guardrail modeli (kod düzeyinde, sözle değil):
 3. **Her eylem izlenir.** `.astropress/audit.json` actor (insan/agent), eylem ve zaman damgası tutar.
 4. **Taslak sızmaz.** Statik rotalar published-only; smoke testi taslağın `dist/`'e girmediğini,
    onay sonrası girdiğini, silme sonrası kaybolduğunu gerçek build'lerle kanıtlar.
+5. **Pazaryeri fiyatı = insan onayı.** Stok `commerce` yetkisiyle doğrudan itilir; fiyat değişikliği her zaman
+   `marketplace_sync → approve_task` zincirinden geçer ve yalnız onaylanan değerler gönderilir
+   (aşağıda "Pazaryeri senkronu").
 
 ### RBAC — agent başına yetki matrisi
 
@@ -376,15 +389,76 @@ Sunucu kök dizini kendi dosya konumundan çözer; `cwd` gerekmez, mutlak yol ye
 
 `env.ASTROPRESS_AGENT` kimliği seçer; her agent için ayrı kayıt açıp farklı yetki verebilirsiniz.
 
+## Pazaryeri senkronu (Trendyol — yol haritası 8a)
+
+Yayınlı ürünlerin **fiyat ve stokunu yerel → pazaryeri** yönünde iter (Trendyol Product V2, `apigw.trendyol.com`).
+Ürün, frontmatter'daki `barcode` ile liste kaydına eşlenir; yalnız **kanonik** kayıt senkronlanır: yayınlı,
+varsayılan dil (`tr`) ve `barcode` alanı olan ürün. Çeviri kayıtlarının (`-en`) kendi fiyat/stok'u vardır, senkron
+dışıdır. Barkodda eşleşen pazaryeri kaydı yoksa (onaysız/arşivli) o ürün atlanır ve raporlanır — push edilmez.
+
+```yaml
+# ürün frontmatter'ı (src/content/products/*.md)
+barcode: '8690000000000'     # pazaryerindeki liste kaydının barkodu
+```
+
+**Guardrail — prototipteki "fiyat değişikliği → insan onayı" niyetinin gerçek hâli:**
+
+| Eylem | Kim yapabilir | Nasıl |
+|---|---|---|
+| Fark planı (`dryRun`) | `edit` yetkisi | Pazaryerinden salt okunur; hiçbir yazma yok |
+| **Stok** itme | `commerce` yetkisi | Doğrudan |
+| **Fiyat** itme | **her zaman insan onayı** | `marketplace_sync` görevi kuyruğa yazar → insan Onay Kuyruğu'ndan onaylar → push |
+
+- Onay görevi gönderilecek fiyatları snapshot olarak tutar; ürün onay istendikten sonra değişmişse (hash) görev
+  reddedilir — onaylanmamış hiçbir değer pazaryerine gitmez. Fiyat isteğinde yalnız `salePrice` gönderilir
+  (etiket fiyatı `listPrice` ve stok değiştirilmez).
+- Barkod eşlemesi araçlardan **değiştirilemez** (yalnız dosya/git): `commerce` yetkili bir agent barkodu başka bir
+  kayda çevirip o kaydın stokunu sıfırlayamaz.
+- Kimlik bilgisi **yalnız ortam değişkeninden** okunur (çağrı anında); koda, diske, loga, audit'e ve yanıtlara asla
+  yazılmaz. Base URL yalnız env'den gelir (üretimde https zorunlu). Admin API pazaryeri hatasını **502** döner
+  (401/429 değil — oturum akışı karışmaz).
+- Push zaman uyumsuzdur: kabul `batchRequestId` ile, sonuç kısa yoklamayla (`COMPLETED` / `IN_PROGRESS`) raporlanır;
+  başarısız kalemler nedenleriyle listelenir. Eşzamanlı senkronlar art arda işler.
+
+| Env | Zorunlu | Açıklama |
+|---|---|---|
+| `TRENDYOL_SELLER_ID` | ✓ | Satıcı ID (yalnız rakam); URL yolunda ve varsayılan `User-Agent`'te |
+| `TRENDYOL_API_KEY` | ✓ | Basic kullanıcı adı |
+| `TRENDYOL_API_SECRET` | ✓ | Basic parola |
+| `TRENDYOL_BASE_URL` | — | Varsayılan `https://apigw.trendyol.com/integration`; stage: `https://stageapigw.trendyol.com/integration` |
+| `TRENDYOL_USER_AGENT` | — | Varsayılan `<sellerId> - SelfIntegration` (eksikse Trendyol 403 verir) |
+
+Değişkenler tanımlı değilse araçlar açıklayıcı "yapılandırılmamış" hatası döner ve hiçbir ağ çağrısı yapmaz.
+Değerleri depoya değil, yerel `.env` dosyasına ya da kabuk ortamına yazın.
+
+**Yüzeyler:** MCP tool'ları `marketplace_sync` / `marketplace_check` · admin **Pazaryeri** sekmesi ve
+`POST /api/marketplace/sync` (`{marketplace, dryRun?, slugs?}`) · CLI:
+
+```bash
+npm run marketplace -- check                     # bağlantı + kimlik doğrulaması (salt okunur)
+npm run marketplace -- plan [--slug a --slug b]  # fark planı — yazma yok
+npm run marketplace -- sync [--slug a]           # stok iter; fiyat farkını onay kuyruğuna bırakır
+npm run marketplace -- approve <taskId>          # fiyat görevini insan onayıyla gönderir
+```
+
+**Durum: canlı doğrulama bekliyor.** Uç noktalar Trendyol'un resmi dokümanından alınmış ve yerel sahte sunucuya karşı
+sözleşme testleriyle doğrulanmıştır (adaptör 16 + guardrail/ops 20 + admin API 4 test); ancak gerçek pazaryeri
+anahtarıyla henüz çalıştırılmadı. Yol haritası 8a, stage ortamında `check → plan → tek ürünlük push` doğrulanana
+kadar açık kalır — simülasyonla kapanmaz. Hepsiburada adaptörü için resmi portal dokümanına erişim gerekir
+(`developers.hepsiburada.com` otomatik erişime kapalı).
+
 ## Test ve kalite
 
-- **Birim + entegrasyon (`npm test`):** `node:test` ile **67 kontrol** — `store` (Türkçe slug, regex +
+- **Birim + entegrasyon (`npm test`):** `node:test` ile **108 kontrol** — `store` (Türkçe slug, regex +
   path-traversal reddi, CRUD, durum filtresi), `ops` (guardrail: create→draft, update status'u korur,
   commerce gating; RBAC deny + audit; yayın zinciri request→approve/reject), `auth` (yetki matrisi,
   hiçbir agent'ın `publish` yetkisi olmadığı), `http.admin` (admin API: token kimliği, CSRF, RBAC),
   `http-server` (MCP HTTP transport: Bearer auth, publish yetkili kimlik yasağı, Origin allowlist, oturum
-  TTL/sınırı, 1MB gövde), `contrast` (WCAG 2.1 AA kontrast). Testler `ASTROPRESS_CONTENT` / `ASTROPRESS_STATE` env ile
-  **izole temp dizinlerde** koşar; gerçek içeriğe/state'e dokunmaz.
+  TTL/sınırı, 1MB gövde), `contrast` (WCAG 2.1 AA kontrast), `marketplace.trendyol` + `marketplace.ops` (pazaryeri
+  senkronu: adaptör sözleşmesi — Basic başlık, parsalama, hata eşlemesi, zaman aşımı, yönlendirme izlenmez, sır
+  ayıklama; guardrail'ler — stok `commerce`, fiyat → onay kuyruğu, TOCTOU, mükerrer görev, kilit; MCP tool bağlantısı).
+  Testler `ASTROPRESS_CONTENT` / `ASTROPRESS_STATE` env ile **izole temp dizinlerde** koşar; gerçek içeriğe/state'e
+  dokunmaz. Pazaryeri testleri yerel sahte sunucuya (`test/helpers/fake-trendyol.mjs`) konuşur — gerçek pazaryerisine çağrı yok.
 - **Uçtan uca (`npm run smoke`):** SDK istemcileriyle sunucuyu farklı kimliklerde spawn eder, **23 kontrol**
   koşar: ana guardrail zinciri (taslak → build'de yok → onay → build'de var → sil → kaybolur) + i18n
   (EN kayıt `lang=en` taşır, `/en/blog/` altına build olur, TR rotasına sızmaz) + RBAC izin/red senaryoları.
@@ -427,7 +501,10 @@ verilen HttpOnly oturum çerezi (arayüz 401'de token'ı sorar). Tüm `/api` mut
 - **İçerik:** liste + filtre (tür / durum / dil) + arama; oluştur / düzenle / sil. Durum alanı kilitli
   (form yalnız taslak üretir). Editörde `lang` (TR/EN) ve `translationOf` (karşı slug) alanları var;
   listede dil rozeti gösterilir. Ürünlerde fiyat/stok düzenlenebilir (insan `commerce` yetkili).
-- **Onay Kuyruğu:** bekleyen yayın istekleri → Onayla / Reddet; geçmiş.
+- **Onay Kuyruğu:** bekleyen yayın istekleri ve pazaryeri fiyat görevleri (ürün · barkod · ₺eski → ₺yeni) →
+  Onayla / Reddet; geçmiş.
+- **Pazaryeri:** fark planı (yazma yok) ve senkron — stok itilir, fiyat farkı onay kuyruğuna düşer
+  ("Pazaryeri senkronu" bölümü).
 - **Denetim:** insan + agent eylemleri, aktör rozetleriyle (reddedilenler dahil).
 - **Agent'lar:** yetki matrisini salt-okunur gösterir (`/api/agents`).
 - **Build al:** gerçek `astro build`; **Siteyi gör** → derlenen çıktı admin'den **ayrı origin'de** sunulur
@@ -470,8 +547,11 @@ MCP köprüsü üzerinden yapılır.
    (`ASTROPRESS_BUILDS=bullmq` + `REDIS_URL`; Docker `redis:7-alpine` + CI redis service). **Concurrency-N ✔** —
    `ASTROPRESS_BUILD_CONCURRENCY` (default 1) ile N eşzamanlı build, per-build izole root (junction farm); multi-instance future seam.
    Strangler: MCP `ops.mjs` şimdilik kalır; BullMQ+Redis opt-in olarak geldi, Faz 3 EventStore.
-8. **Pazaryeri bağlaçları** (Trendyol / Hepsiburada): gerçek API kimliği gerektirir; adaptör planlandı,
-   canlı anahtarlarla doğrulanacak — simülasyon değil.
+8. **Pazaryeri bağlaçları** (Trendyol / Hepsiburada) — gerçek API kimliği gerektirir, canlı anahtarlarla doğrulanır (simülasyon değil).
+   **8a — Trendyol fiyat/stok, altyapı ✔:** Product V2 adaptörü, fiyat = insan onayı / stok = `commerce` guardrail'i,
+   MCP + admin + CLI yüzeyleri, yerel sahte sunucuya karşı sözleşme testleri ("Pazaryeri senkronu" bölümü).
+   **Canlı doğrulama bekliyor:** stage ortamında `check → plan → tek ürünlük push` (gerçek satıcı anahtarı gerekir) —
+   o adım bitene kadar madde açık kalır. Sonraki adımlar: ürün oluşturma/güncelleme, sipariş çekme, Hepsiburada adaptörü.
 
 ## Lisans
 

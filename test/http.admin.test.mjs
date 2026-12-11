@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { startFakeTrendyol, fakeTrendyolEnv } from './helpers/fake-trendyol.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-admin-'));
 process.env.ASTROPRESS_CONTENT = path.join(tmp, 'content');
@@ -203,4 +204,83 @@ test('Preview: symlink/junction ile dist kökünden kaçış 403', async () => {
   const r = await fetch(`http://127.0.0.1:${previewPort}/link/`);
   assert.equal(r.status, 403);
   fs.rmSync(linkPath, { force: true });
+});
+
+// --- Pazaryeri senkronu (yol haritası 8a): admin API yüzeyi ---
+
+const TRENDYOL_KEYS = ['TRENDYOL_SELLER_ID', 'TRENDYOL_API_KEY', 'TRENDYOL_API_SECRET', 'TRENDYOL_BASE_URL', 'TRENDYOL_USER_AGENT'];
+// Geliştirici makinesinde gerçek kimlik bilgisi tanımlı olsa bile testler belirleyici kalsın.
+function withoutTrendyolEnv() {
+  const saved = {};
+  for (const k of TRENDYOL_KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
+  return () => {
+    for (const k of TRENDYOL_KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  };
+}
+const postSync = (body) => fetch(`${base}/api/marketplace/sync`, { method: 'POST', headers: authHeader, body: JSON.stringify(body) });
+
+test('POST /api/marketplace/sync: yapılandırılmamışsa 400 + açıklayıcı hata (401 değil — oturum akışı bozulmaz)', async () => {
+  const restore = withoutTrendyolEnv();
+  try {
+    const r = await postSync({ marketplace: 'trendyol', dryRun: true });
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).error, /TRENDYOL_SELLER_ID, TRENDYOL_API_KEY ve TRENDYOL_API_SECRET/);
+  } finally { restore(); }
+});
+
+test('POST /api/marketplace/sync: dryRun boolean değilse / slugs string dizisi değilse 400', async () => {
+  // "true" metni gerçek senkron başlatmamalı: tür doğrulaması ops'a girmeden reddeder.
+  assert.equal((await postSync({ marketplace: 'trendyol', dryRun: 'true' })).status, 400);
+  assert.equal((await postSync({ marketplace: 'trendyol', slugs: 'urun' })).status, 400);
+  assert.equal((await postSync({ marketplace: 'trendyol', slugs: [1] })).status, 400);
+});
+
+test('POST /api/marketplace/sync + /api/tasks/:id/approve: plan → senkron (stok itilir) → fiyat görevi onayla (push)', async () => {
+  const restore = withoutTrendyolEnv();
+  const fake = await startFakeTrendyol();
+  Object.assign(process.env, fakeTrendyolEnv(fake));
+  try {
+    store.writeContent('products', 'api-urun', {
+      title: 'API Ürünü', type: 'product', status: 'published', author: 'İnsan', excerpt: '', date: '2026-12-11',
+      seoTitle: '', seoDesc: '', lang: 'tr', translationOf: '', price: 460, stock: 12, barcode: '2001',
+    }, 'Gövde\n');
+    fake.listings.set('2001', { salePrice: 440, listPrice: 500, quantity: 10 });
+
+    const plan = await (await postSync({ marketplace: 'trendyol', dryRun: true })).json();
+    assert.equal(plan.dryRun, true);
+    assert.deepEqual(plan.stock, [{ slug: 'api-urun', barcode: '2001', from: 10, to: 12 }]);
+    assert.deepEqual(plan.price, [{ slug: 'api-urun', barcode: '2001', from: 440, to: 460 }]);
+    assert.equal(fake.seen.filter((s) => s.method === 'POST').length, 0, 'plan yazma yapmaz');
+
+    const sync = await (await postSync({ marketplace: 'trendyol' })).json();
+    const taskId = sync.priceTask.taskId;
+    const approved = await (await fetch(`${base}/api/tasks/${encodeURIComponent(taskId)}/approve`, { method: 'POST', headers: authHeader })).json();
+    assert.equal(approved.pushed.ok, 1);
+    assert.equal(approved.pushed.marketplace, 'trendyol');
+    // Sıra ve içerik: önce stok (senkron), sonra fiyat (insan onayı) — fiyat senkron çağrısından gitmedi.
+    assert.deepEqual(fake.seen.filter((s) => s.method === 'POST').map((s) => s.body.items), [
+      [{ barcode: '2001', quantity: 12 }],
+      [{ barcode: '2001', salePrice: 460 }],
+    ]);
+    const tasks = await (await fetch(`${base}/api/tasks`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json();
+    assert.equal(tasks.find((t) => t.id === taskId).status, 'done');
+  } finally {
+    await fake.close();
+    restore();
+  }
+});
+
+test('pazaryeri hatası admin API\u2019de 502 döner (401/429 değil) ve kimlik bilgisi içermiyor', async () => {
+  const restore = withoutTrendyolEnv();
+  Object.assign(process.env, { TRENDYOL_SELLER_ID: '123456', TRENDYOL_API_KEY: 'gizli-anahtar', TRENDYOL_API_SECRET: 'gizli-sir', TRENDYOL_BASE_URL: 'http://127.0.0.1:9/integration' });
+  try {
+    const r = await postSync({ marketplace: 'trendyol', dryRun: true });
+    assert.equal(r.status, 502);
+    const j = await r.json();
+    assert.match(j.error, /Trendyol servisine ulaşılamadı/);
+    assert.doesNotMatch(j.error, /gizli-anahtar|gizli-sir/);
+  } finally { restore(); }
 });

@@ -91,6 +91,7 @@
     border-radius: 10px; padding: 14px 16px; margin-bottom: 10px;
     display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap;
   }
+  .task-card ul { margin: 4px 0 0; padding-left: 18px; }
   h2 { font-size: 15px; margin: 22px 0 10px; }
   h2:first-child { margin-top: 0; }
   footer { padding: 16px 20px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); margin-top: 30px; }
@@ -127,6 +128,7 @@
 <nav class="tabs">
   <button class="tab active" data-action="tab" data-view="content">İçerik</button>
   <button class="tab" data-action="tab" data-view="tasks">Onay Kuyruğu <span id="task-badge" class="badge-count" hidden></span></button>
+  <button class="tab" data-action="tab" data-view="marketplace">Pazaryeri</button>
   <button class="tab" data-action="tab" data-view="audit">Denetim</button>
   <button class="tab" data-action="tab" data-view="agents">Agent'lar</button>
 </nav>
@@ -141,7 +143,9 @@
   const COLS = { blog: 'Yazı', products: 'Ürün', pages: 'Sayfa' };
   const STATUS = { draft: 'Taslak', review: 'İncelemede', published: 'Yayında' };
   let LANG = {}; let DEFAULT_LANG = 'tr'; let DATE_LOCALE = 'tr'; // bootstrap tohumu; /api/config override eder
-  const state = { view: 'content', filters: { col: '', status: '', q: '', lang: '' }, editing: null, newDraft: null, items: [], tasks: [] };
+  const state = { view: 'content', filters: { col: '', status: '', q: '', lang: '' }, editing: null, newDraft: null, items: [], tasks: [], marketplace: null };
+  const MK_NAMES = { trendyol: 'Trendyol' }; // mcp/marketplaces/index.mjs ile aynı liste
+  const MK_STATUS = { COMPLETED: 'tamamlandı', IN_PROGRESS: 'işleniyor (batch sonucu sonra sorgulanabilir)' };
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmtDate = (d) => d ? new Date(d).toLocaleDateString(DATE_LOCALE, { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
@@ -188,6 +192,7 @@
     if (state.view === 'content') renderContent();
     else if (state.view === 'editor') renderEditor();
     else if (state.view === 'tasks') renderTasks();
+    else if (state.view === 'marketplace') renderMarketplace();
     else if (state.view === 'agents') renderAgents();
     else renderAudit();
   }
@@ -326,7 +331,9 @@
       <h2>Onay bekleyen (${pending.length})</h2>
       ${pending.length ? pending.map((t) => `
         <div class="task-card">
-          <div><strong>${esc(t.title)}</strong><div class="small muted">${esc(t.collection)}/${esc(t.slug)} · ${fmtTs(t.ts)}</div></div>
+          <div><strong>${esc(t.title)}</strong>
+            ${t.kind === 'marketplace_price' ? `<ul class="small">${(t.payload?.items || []).map((i) => `<li>${esc(i.slug)} · ${esc(i.barcode)} · ₺${esc(i.from ?? '—')} → <strong>₺${esc(i.to)}</strong></li>`).join('')}</ul>` : ''}
+            <div class="small muted">${esc(t.collection)}/${esc(t.slug)} · ${fmtTs(t.ts)}${t.requestedBy ? ' · ' + esc(t.requestedBy) : ''}</div></div>
           <div class="row-actions">
             <button class="btn small primary" data-action="approve" data-id="${esc(t.id)}">Onayla</button>
             <button class="btn small danger" data-action="reject" data-id="${esc(t.id)}">Reddet</button>
@@ -339,10 +346,49 @@
           <tr>
             <td class="cell-title" data-label="Başlık">${esc(t.title)}</td>
             <td data-label="Kayıt" class="small muted">${esc(t.collection)}/${esc(t.slug)}</td>
-            <td data-label="Sonuç"><span class="badge b-${esc(t.status)}">${t.status === 'done' ? 'Onaylandı' : 'Reddedildi'}</span></td>
+            <td data-label="Sonuç"><span class="badge b-${esc(t.status)}">${t.status === 'done' ? 'Onaylandı' : 'Reddedildi'}</span>${t.result?.failed?.length ? ` <span class="small muted">${t.result.failed.length} başarısız</span>` : ''}</td>
             <td data-label="Zaman" class="small muted">${fmtTs(t.ts)}</td>
           </tr>`).join('') : '<tr><td colspan="4"><div class="empty">Henüz işlem yok.</div></td></tr>'}</tbody>
       </table></div>`;
+  }
+
+  // Pazaryeri senkronu (yol haritası 8a): plan (yazma yok) ve senkron sonucu. Stok doğrudan itilir,
+  // fiyat farkı onay kuyruğuna düşer — fiyat buradan doğrudan gönderilmez.
+  function renderMarketplace() {
+    const r = state.marketplace;
+    const rows = r ? [
+      ...r.stock.map((d) => ({ ...d, field: 'Stok', unit: '' })),
+      ...r.price.map((d) => ({ ...d, field: 'Fiyat', unit: '₺' })),
+    ] : [];
+    const outcome = !r || r.dryRun ? '' : [
+      r.stockPush ? `Stok itildi: ${MK_STATUS[r.stockPush.status]} · başarılı ${r.stockPush.ok}${r.stockPush.failed.length ? ' · başarısız ' + r.stockPush.failed.length : ''}` : '',
+      r.priceTask ? `Fiyat farkı onay kuyruğunda (${esc(r.priceTask.taskId)})${r.priceTask.note ? ' — ' + esc(r.priceTask.note) : ''}` : '',
+      r.note ? esc(r.note) : '',
+    ].filter(Boolean).map((s) => `<div class="status-line">${s}</div>`).join('');
+    const val = (d, n) => (n === null || n === undefined ? '—' : d.unit + esc(n));
+    main.innerHTML = `
+      <h2>Pazaryeri senkronu</h2>
+      <div class="toolbar">
+        <select id="mk-id" aria-label="Pazaryeri">${Object.entries(MK_NAMES).map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select>
+        <button class="btn" data-action="mk-plan">Planı göster (yazma yok)</button>
+        <button class="btn primary" data-action="mk-sync">Senkronla</button>
+      </div>
+      <p class="small muted">Yayınlı, varsayılan dildeki ve barkod eşlemesi olan ürünlerin fiyat/stok'u pazaryeriyle karşılaştırılır. Stok doğrudan itilir; fiyat değişikliği onay kuyruğuna düşer ve yalnız oradan onaylanınca gönderilir.</p>
+      ${outcome}
+      ${!r ? '<div class="empty">Henüz plan çalıştırılmadı.</div>' : `
+      <div class="table-wrap"><table>
+        <thead><tr><th>Ürün</th><th>Barkod</th><th>Alan</th><th>Pazaryerinde</th><th>Yerel</th></tr></thead>
+        <tbody>${rows.length ? rows.map((d) => `
+          <tr>
+            <td class="cell-title" data-label="Ürün">${esc(d.slug)}</td>
+            <td data-label="Barkod" class="small muted">${esc(d.barcode)}</td>
+            <td data-label="Alan"><span class="badge b-type">${d.field}</span></td>
+            <td data-label="Pazaryerinde">${val(d, d.from)}</td>
+            <td data-label="Yerel"><strong>${val(d, d.to)}</strong></td>
+          </tr>`).join('') : '<tr><td colspan="5"><div class="empty">Fark yok — pazaryeri güncel.</div></td></tr>'}</tbody>
+      </table></div>
+      ${r.skipped.length ? `<h2>Atlanan (${r.skipped.length})</h2><ul class="small muted">${r.skipped.map((s) => `<li>${esc(s.slug)}${s.barcode ? ' · ' + esc(s.barcode) : ''} — ${esc(s.reason)}</li>`).join('')}</ul>` : ''}
+      ${r.unmapped.length ? `<h2>Barkod eşlemesi olmayan yayınlı ürünler (${r.unmapped.length})</h2><p class="small muted">${r.unmapped.map(esc).join(', ')} — ürün frontmatter'ına <code>barcode</code> ekleyin.</p>` : ''}`}`;
   }
 
   async function renderAudit() {
@@ -416,11 +462,17 @@
       }
       else if (a === 'approve') {
         const r = await api(`/api/tasks/${encodeURIComponent(t.dataset.id)}/approve`, { method: 'POST' });
-        toast('Yayınlandı: ' + r.published, 'ok'); await loadAll();
+        if (r.published) toast('Yayınlandı: ' + r.published, 'ok');
+        else toast(`Pazaryeri fiyatı gönderildi: ${MK_STATUS[r.pushed.status]} · başarılı ${r.pushed.ok}` + (r.pushed.failed.length ? ` · başarısız ${r.pushed.failed.length}` : ''), r.pushed.failed.length ? 'err' : 'ok');
+        await loadAll();
       }
       else if (a === 'reject') {
-        await api(`/api/tasks/${encodeURIComponent(t.dataset.id)}/reject`, { method: 'POST' });
-        toast('Reddedildi — taslak kaldı'); await loadAll();
+        const r = await api(`/api/tasks/${encodeURIComponent(t.dataset.id)}/reject`, { method: 'POST' });
+        toast(r.marketplace ? 'Reddedildi — pazaryerine fiyat gönderilmedi' : 'Reddedildi — taslak kaldı'); await loadAll();
+      }
+      else if (a === 'mk-plan' || a === 'mk-sync') {
+        state.marketplace = await api('/api/marketplace/sync', { method: 'POST', body: JSON.stringify({ marketplace: $('#mk-id').value, dryRun: a === 'mk-plan' }) });
+        renderMarketplace(); await loadAll();
       }
       else if (a === 'refresh') await renderAudit();
       else if (a === 'theme') {

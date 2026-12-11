@@ -66,20 +66,20 @@ test('remove: delete yetkisi ister', () => {
   assert.throws(() => ops.read({ collection: 'blog', slug }), /İçerik yok/);
 });
 
-test('yayın zinciri: requestPublish → approve (publish yetkili)', () => {
+test('yayın zinciri: requestPublish → approve (publish yetkili)', async () => {
   const { slug } = ops.create({ collection: 'blog', title: 'Yayın Akışı' }, 'agent', FULL);
   const req = ops.requestPublish({ collection: 'blog', slug }, 'agent', FULL);
   assert.equal(req.status, 'approval');
   assert.ok(ops.tasks({ status: 'approval' }).some((t) => t.id === req.taskId));
-  const ap = ops.approve({ taskId: req.taskId }, 'human', FULL);
+  const ap = await ops.approve({ taskId: req.taskId }, 'human', FULL);
   assert.equal(ap.published, 'blog/' + slug);
   assert.equal(ops.read({ collection: 'blog', slug }).data.status, 'published');
 });
 
-test('approve: publish yetkisi yoksa agent kendi onaylayamaz', () => {
+test('approve: publish yetkisi yoksa agent kendi onaylayamaz', async () => {
   const { slug } = ops.create({ collection: 'blog', title: 'Self Approve' }, 'agent', STUDIO);
   const req = ops.requestPublish({ collection: 'blog', slug }, 'agent', STUDIO);
-  assert.throws(() => ops.approve({ taskId: req.taskId }, 'content-studio', STUDIO), /Yetki yok: publish/);
+  await assert.rejects(ops.approve({ taskId: req.taskId }, 'content-studio', STUDIO), /Yetki yok: publish/);
   assert.equal(ops.read({ collection: 'blog', slug }).data.status, 'draft');
 });
 
@@ -92,8 +92,8 @@ test('reject: publish yetkisi ister, içerik taslak kalır', () => {
   assert.ok(ops.tasks().find((t) => t.id === req.taskId).status === 'rejected');
 });
 
-test('approve: bilinmeyen görev hatası', () => {
-  assert.throws(() => ops.approve({ taskId: 'yok' }, 'human', FULL), /Görev yok/);
+test('approve: bilinmeyen görev hatası', async () => {
+  await assert.rejects(ops.approve({ taskId: 'yok' }, 'human', FULL), /Görev yok/);
 });
 
 test('list: collection filtresi', () => {
@@ -116,27 +116,35 @@ test('requestPublish: aynı kayıt için bekleyen mükerrer görev açılmaz', (
   assert.match(r2.note, /bekleyen onay görevi/);
 });
 
-test('requestPublish: contentHash + requestedBy saklanır; taslak değişirse approve hata verir (TOCTOU)', () => {
+test('requestPublish: contentHash + requestedBy saklanır; taslak değişirse approve hata verir (TOCTOU)', async () => {
   const { slug } = ops.create({ collection: 'blog', title: 'Hash Guard' }, 'human', FULL);
   const req = ops.requestPublish({ collection: 'blog', slug }, 'human', FULL);
   const t = ops.tasks({ status: 'approval' }).find((x) => x.id === req.taskId);
   assert.equal(t.requestedBy, 'human');
   assert.match(t.contentHash, /^[0-9a-f]{64}$/);
   ops.update({ collection: 'blog', slug, title: 'Onay Sonrası Değişim' }, 'human', FULL);
-  assert.throws(() => ops.approve({ taskId: req.taskId }, 'human', FULL), /değişti/);
+  await assert.rejects(ops.approve({ taskId: req.taskId }, 'human', FULL), /değişti/);
 });
 
-test('update: yayındaki içerik düzenlemesi review\u2019a düşer; commerce-only yayın bozmaz', () => {
+test('approve (yayın görevi): await edilmeden de senkron uygulanır — run-to-completion korunur', () => {
+  const { slug } = ops.create({ collection: 'blog', title: 'Senkron Onay' }, 'human', FULL);
+  const req = ops.requestPublish({ collection: 'blog', slug }, 'human', FULL);
+  const p = ops.approve({ taskId: req.taskId }, 'human', FULL);
+  assert.equal(store.readContent('blog', slug).data.status, 'published');
+  return p;
+});
+
+test('update: yayındaki içerik düzenlemesi review\u2019a düşer; commerce-only yayın bozmaz', async () => {
   const { slug } = ops.create({ collection: 'blog', title: 'Pub Edit' }, 'human', FULL);
   const req = ops.requestPublish({ collection: 'blog', slug }, 'human', FULL);
-  ops.approve({ taskId: req.taskId }, 'human', FULL);
+  await ops.approve({ taskId: req.taskId }, 'human', FULL);
   const r = ops.update({ collection: 'blog', slug, title: 'Yayında Değişim' }, 'human', FULL);
   assert.equal(r.status, 'review');
   assert.match(r.note, /inceleme revizyonu/);
 
   const p = ops.create({ collection: 'products', title: 'Ürün P' }, 'human', FULL);
   const preq = ops.requestPublish({ collection: 'products', slug: p.slug }, 'human', FULL);
-  ops.approve({ taskId: preq.taskId }, 'human', FULL);
+  await ops.approve({ taskId: preq.taskId }, 'human', FULL);
   const pr = ops.update({ collection: 'products', slug: p.slug, price: 42, stock: 3 }, 'commerce-bot', COMMERCE);
   assert.equal(pr.status, 'published');
   assert.equal(pr.note, undefined);
@@ -149,18 +157,18 @@ test('update: negatif/sonlu olmayan price ve stock reddedilir (YAML .nan/.inf ö
   assert.throws(() => ops.update({ collection: 'products', slug, stock: Infinity }, 'commerce-bot', COMMERCE), /Geçersiz stock/);
 });
 
-test('remove: yayındaki kayıt delete yetkisiyle silinemez (kabul kriteri)', () => {
+test('remove: yayındaki kayıt delete yetkisiyle silinemez (kabul kriteri)', async () => {
   const { slug } = ops.create({ collection: 'blog', title: 'PubDel' }, 'human', FULL);
   const req = ops.requestPublish({ collection: 'blog', slug }, 'human', FULL);
-  ops.approve({ taskId: req.taskId }, 'human', FULL);
+  await ops.approve({ taskId: req.taskId }, 'human', FULL);
   assert.throws(() => ops.remove({ collection: 'blog', slug }, 'content-studio', STUDIO), /Yetki yok: publish/);
   ops.remove({ collection: 'blog', slug }, 'human', FULL); // publish yetkili silebilir
 });
 
-test('reject: onay beklemeyen görev reddedilemez', () => {
+test('reject: onay beklemeyen görev reddedilemez', async () => {
   const { slug } = ops.create({ collection: 'blog', title: 'RejectGuard' }, 'human', FULL);
   const req = ops.requestPublish({ collection: 'blog', slug }, 'human', FULL);
-  ops.approve({ taskId: req.taskId }, 'human', FULL);
+  await ops.approve({ taskId: req.taskId }, 'human', FULL);
   assert.throws(() => ops.reject({ taskId: req.taskId }, 'human', FULL), /onay beklemiyor/);
 });
 
