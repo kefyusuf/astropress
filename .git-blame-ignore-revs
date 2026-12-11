@@ -1,0 +1,5 @@
+# git blame'de yok sayılacak commit'ler. Kullanım (yerel, bir kez):
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+#
+# Satır-sonu normalizasyonu: 92 dosyada yalnız CRLF -> LF (içerik değişikliği yok).
+f2b8bebd172db8740287d603aa2fb553c8810786

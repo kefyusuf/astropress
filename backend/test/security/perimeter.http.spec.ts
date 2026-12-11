@@ -227,7 +227,7 @@ test('rate-limit: mutation over low limit → 429', async () => {
   assert.equal((await send(`${url}/builds`, 'POST', {}, 'content-studio')).status, 429);
 });
 
-test('rate-limit: GET exempt (many GETs, no 429)', async () => {
+test('rate-limit: GET mutasyon limitine sayılmaz (rateLimit=2 iken 5 GET → 429 yok)', async () => {
   const url = await boot({ rateLimit: 2 });
   for (let i = 0; i < 5; i++) {
     assert.equal((await send(`${url}/sites`, 'GET', undefined, 'content-studio')).status, 200);
