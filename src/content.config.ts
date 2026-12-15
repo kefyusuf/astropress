@@ -29,6 +29,10 @@ const products = defineCollection({
     // Negatif fiyat ve ondalık/negatif stok kabul edilmez (issue #14).
     price: z.number().nonnegative().default(0),
     stock: z.number().int().nonnegative().default(0),
+    // Pazaryeri eşlemesi (yol haritası 8a): barkod insan tarafından frontmatter'a yazılır;
+    // senkron (mcp/ops.mjs) yalnız varsayılan dildeki yayınlı kayıttaki barcode'u kullanır.
+    barcode: z.string().optional(),
+    stockCode: z.string().optional(),
   }),
 });
 
