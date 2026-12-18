@@ -419,17 +419,25 @@ barcode: '8690000000000'     # pazaryerindeki liste kaydının barkodu
   (401/429 değil — oturum akışı karışmaz).
 - Push zaman uyumsuzdur: kabul `batchRequestId` ile, sonuç kısa yoklamayla (`COMPLETED` / `IN_PROGRESS`) raporlanır;
   başarısız kalemler nedenleriyle listelenir. Eşzamanlı senkronlar art arda işler.
+- **Tekrar isteği kuralı:** Trendyol aynı (değişmemiş) fiyat/stok isteğinin 15 dakika içinde yeniden gönderilmesine
+  izin vermiyor. Senkron yalnız fark olduğunda yazdığı için bu nadiren oluşur; ancak yazma zaman uyumsuzdur — batch
+  uygulanmadan yinelenen senkron (ör. art arda "Senkronla") aynı isteği üretebilir ve reddedilir. Önce `plan` ile
+  farkın kalıp kalmadığına bakın; aynı değerle yeniden denemek için 15 dakika bekleyin.
 
 | Env | Zorunlu | Açıklama |
 |---|---|---|
 | `TRENDYOL_SELLER_ID` | ✓ | Satıcı ID (yalnız rakam); URL yolunda ve varsayılan `User-Agent`'te |
 | `TRENDYOL_API_KEY` | ✓ | Basic kullanıcı adı |
 | `TRENDYOL_API_SECRET` | ✓ | Basic parola |
-| `TRENDYOL_BASE_URL` | — | Varsayılan `https://apigw.trendyol.com/integration`; stage: `https://stageapigw.trendyol.com/integration` |
+| `TRENDYOL_BASE_URL` | — | Varsayılan `https://apigw.trendyol.com/integration` (prod); stage: `https://stageapigw.trendyol.com/integration` — kimlik bilgileri stage'de farklı olabilir |
 | `TRENDYOL_USER_AGENT` | — | Varsayılan `<sellerId> - SelfIntegration` (eksikse Trendyol 403 verir) |
 
 Değişkenler tanımlı değilse araçlar açıklayıcı "yapılandırılmamış" hatası döner ve hiçbir ağ çağrısı yapmaz.
 Değerleri depoya değil, yerel `.env` dosyasına ya da kabuk ortamına yazın.
+
+Anahtarlar satıcı panelinde *Hesap Bilgilerim → Entegrasyon Bilgileri* sayfasındadır (yalnız master user görür).
+Trendyol'un belirttiğine göre kimlik bilgileri **PROD ve STAGE** ortamlarında değişiklik gösterebilir: stage için
+prod anahtarları geçmeyebilir, stage'e özgü anahtar gerekebilir. Stage anahtarının nasıl alınacağı dokümanda yazmıyor.
 
 **Yüzeyler:** MCP tool'ları `marketplace_sync` / `marketplace_check` · admin **Pazaryeri** sekmesi ve
 `POST /api/marketplace/sync` (`{marketplace, dryRun?, slugs?}`) · CLI:
@@ -444,8 +452,13 @@ npm run marketplace -- approve <taskId>          # fiyat görevini insan onayıy
 **Durum: canlı doğrulama bekliyor.** Uç noktalar Trendyol'un resmi dokümanından alınmış ve yerel sahte sunucuya karşı
 sözleşme testleriyle doğrulanmıştır (adaptör 16 + guardrail/ops 20 + admin API 4 test); ancak gerçek pazaryeri
 anahtarıyla henüz çalıştırılmadı. Yol haritası 8a, stage ortamında `check → plan → tek ürünlük push` doğrulanana
-kadar açık kalır — simülasyonla kapanmaz. Hepsiburada adaptörü için resmi portal dokümanına erişim gerekir
-(`developers.hepsiburada.com` otomatik erişime kapalı).
+kadar açık kalır — simülasyonla kapanmaz. Tekrar isteği kuralı ihlal edilirse Trendyol'ün ne döndürdüğü (HTTP hatası
+mı, başarısız batch kalemi mi) de canlıda kesinleşecek; adaptör iki durumu da hata/neden olarak raporlar.
+Hepsiburada adaptörü için resmi portal dokümanına erişim gerekir (`developers.hepsiburada.com` otomatik erişime kapalı).
+
+**Kaynaklar (resmi; 2026-12-18'de doğrulandı):** [Stock and Price Update — `updatePriceAndInventory`](https://developers.trendyol.com/v2.0/reference/updatepriceandinventory)
+(15 dk tekrar isteği kuralı, 1.000 ürün / 20.000 stok sınırları) · [Authorization](https://developers.trendyol.com/docs/2-authorization)
+(Basic kimlik, anahtarların alınması, PROD/STAGE notu). Sayfa adresine `.md` eklenerek ham metin alınabilir.
 
 ## Test ve kalite
 
