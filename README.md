@@ -435,9 +435,12 @@ barcode: '8690000000000'     # pazaryerindeki liste kaydının barkodu
 Değişkenler tanımlı değilse araçlar açıklayıcı "yapılandırılmamış" hatası döner ve hiçbir ağ çağrısı yapmaz.
 Değerleri depoya değil, yerel `.env` dosyasına ya da kabuk ortamına yazın.
 
-Anahtarlar satıcı panelinde *Hesap Bilgilerim → Entegrasyon Bilgileri* sayfasındadır (yalnız master user görür).
+Anahtarlar satıcı panelinde *Hesap Bilgilerim → Entegrasyon Bilgileri* sayfasındadır (yalnız master user görür):
+[partner.trendyol.com/account/info](https://partner.trendyol.com/account/info?tab=integrationInformation).
+Satıcı hesabı yoksa önce `partner.trendyol.com` üzerinden satıcı başvurusu gerekir.
 Trendyol'un belirttiğine göre kimlik bilgileri **PROD ve STAGE** ortamlarında değişiklik gösterebilir: stage için
 prod anahtarları geçmeyebilir, stage'e özgü anahtar gerekebilir. Stage anahtarının nasıl alınacağı dokümanda yazmıyor.
+`check` ve `plan` salt okunurdur; yazma yalnız `sync`'te olur (ürüne `--slug` ile sınırlanabilir, fiyat insan onayı ister).
 
 **Yüzeyler:** MCP tool'ları `marketplace_sync` / `marketplace_check` · admin **Pazaryeri** sekmesi ve
 `POST /api/marketplace/sync` (`{marketplace, dryRun?, slugs?}`) · CLI:
