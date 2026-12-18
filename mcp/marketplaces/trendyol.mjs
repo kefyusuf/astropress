@@ -105,6 +105,7 @@ export function createTrendyolClient({
 
   // Fiyat/stok yazma isteği. Yalnız barkod zorunlu: quantity ve/veya salePrice verilir.
   // Zaman uyumsuzdur: kabul = 200 + batchRequestId; sonuç getBatchResult/waitBatches ile.
+  // Trendyol aynı (değişmemiş) isteği 15 dakika içinde reddeder; ops yalnız uzak değerden fark olduğunda yazar.
   async function submit(items) {
     const batchRequestIds = [];
     for (let i = 0; i < items.length; i += WRITE_BATCH) {
