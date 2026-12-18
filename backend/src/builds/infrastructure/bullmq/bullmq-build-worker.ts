@@ -9,11 +9,22 @@ import { REDIS_URL, createRedisConnection } from '../../../infrastructure/redis-
 import { ReadinessState } from '../../../health/readiness-state';
 import { positiveIntEnv } from '../builds-env';
 
+// Teardown sınırı: sonuç ne olursa olsun en fazla 10 sn — zamanlayıcı unref (süreci kendisi tutmaz).
+const SHUTDOWN_BOUND_MS = 10000;
+function bounded(p: Promise<unknown>): Promise<void> {
+  return Promise.race([
+    Promise.resolve(p).then(() => undefined, () => undefined),
+    new Promise<void>((r) => setTimeout(r, SHUTDOWN_BOUND_MS).unref()),
+  ]);
+}
+
 @Injectable()
 export class BullMqBuildWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BullMqBuildWorker.name);
   private worker: Worker | null = null;
   private connection: IORedis | null = null;
+  // İşlemdeki build promise'leri: Redis hazır değilken kapanış bunları bekler (onModuleDestroy).
+  private readonly inFlight = new Set<Promise<void>>();
 
   constructor(
     @Inject(BUILD_JOB_REPOSITORY) private readonly repo: BuildJobRepository,
@@ -104,13 +115,21 @@ export class BullMqBuildWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    // Bounded shutdown (issue #12): worker.close() 10sn'yi aşarsa zorla devam — SIGTERM
-    // temiz kapanmalı; aktif build controller'lı sonlanır (runner timeout'u var).
-    if (this.worker) {
-      await Promise.race([
-        this.worker.close().catch(() => {}),
-        new Promise((r) => setTimeout(r, 10000).unref()),
-      ]);
+    const worker = this.worker;
+    if (worker) {
+      // Bounded shutdown (issue #12): teardown 10sn'yi aşarsa zorla devam — SIGTERM temiz
+      // kapanmalı; aktif build controller'lı sonlanır (runner timeout'u var).
+      if (this.connection?.status === 'ready') {
+        await bounded(worker.close());
+      } else {
+        // BullMQ ≥6: Worker.close() Redis'e ulaşamıyorsa hiç çözülmüyor (taskforcesh/bullmq#4656 —
+        // whenCurrentJobsFinished, 'end' olayı hiç gelmeyen blocking bağlantıyı sınırsız bekler); sınır
+        // dolup devam edilse de BullMQ'nun iç bağlantıları açık kalır → süreç exit etmez (node --test
+        // asılır; SIGTERM'de watchdog exit(1)). Redis hazır değilken force kapanış. Force işlemdeki
+        // build'i beklemez; bounded-shutdown sözünü (aktif build'e kadar 10 sn) burada biz tutuyoruz.
+        if (this.inFlight.size > 0) await bounded(Promise.allSettled([...this.inFlight]));
+        await bounded(worker.close(true));
+      }
     }
     // Worker'ın main connection'ı shared (caller-owned) → worker.close() disconnect etmez; biz ederiz.
     // (blockingConnection duplicate'i shared:false olduğundan worker.close() onu zaten kapatır.)
@@ -118,7 +137,14 @@ export class BullMqBuildWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   // Parity guard: interrupted running re-run EDİLMEZ; terminal idempotent skip.
-  private async process(bullJob: Job<{ jobId: string }>): Promise<void> {
+  private process(bullJob: Job<{ jobId: string }>): Promise<void> {
+    // İşlemde kaydı: kapanış Redis hazır değilken build'i buradan bekler (onModuleDestroy).
+    const running = this.runBuild(bullJob).finally(() => { this.inFlight.delete(running); });
+    this.inFlight.add(running);
+    return running;
+  }
+
+  private async runBuild(bullJob: Job<{ jobId: string }>): Promise<void> {
     const build = await this.repo.findById(bullJob.data.jobId);
     if (!build) { this.logger.warn(`repo mirror yok: ${bullJob.data.jobId}`); return; }
     if (build.status === 'succeeded' || build.status === 'failed') return; // idempotent

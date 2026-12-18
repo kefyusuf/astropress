@@ -5,16 +5,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AddressInfo } from 'node:net';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import IORedis from 'ioredis';
 import { Queue } from 'bullmq';
-import { BUILD_DISPATCHER, BUILD_RUNNER, BuildRunner } from '../../src/builds/application/ports';
+import { BUILD_DISPATCHER, BUILD_JOB_REPOSITORY, BUILD_RUNNER, BuildJobRepository, BuildRunner } from '../../src/builds/application/ports';
 import { BuildJob } from '../../src/builds/domain/build-job';
 import { BUILD_QUEUE, createBuildQueue, closeBuildQueue } from '../../src/builds/infrastructure/bullmq/build-queue';
 import { BullMqBuildWorker } from '../../src/builds/infrastructure/bullmq/bullmq-build-worker';
 import { BlockingBuildRunner, FakeBuildRunner } from './fake-build-runner';
 
 class SkipTest extends Error {}
+// Teardown görünümü (özel alanlar + bullmq v6 getBackend): kapanış sonrası iç bağlantı durumunu doğrulamak için.
+type TeardownView = {
+  worker: { getBackend(): { connection: { status: string }; blockingConnection?: { status: string } } } | null;
+  connection: { status: string; disconnect(): void };
+};
 const redisUrl = process.env.REDIS_URL;
 const skip = redisUrl ? undefined : 'REDIS_URL tanımlı değil — bullmq testleri atlandı';
 const NOW = '2026-11-23T10:00:00.000Z';
@@ -45,7 +50,7 @@ async function pingRedis(): Promise<void> {
 // ve testler false-green olurdu. boot() içinde env → import sırası bullmq provider set'ini garanti eder.
 // T2-M2: dispatcher constructor assertion engine seçimini KALICI pinler (static-import false-green regresyonuna karşı).
 // seed: boot'tan ÖNCE repo dosyasını tohumlar (crash/restart senaryoları: stale running, queued mirror).
-async function boot(runner: BuildRunner, url: string = redisUrl!, seed?: (dir: string) => void): Promise<{ url: string; dir: string }> {
+async function boot(runner: BuildRunner, url: string = redisUrl!, seed?: (dir: string) => void): Promise<{ url: string; dir: string; moduleRef: TestingModule }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astropress-bullmq-'));
   process.env.ASTROPRESS_STATE = dir;
   process.env.ASTROPRESS_BUILDS = 'bullmq';
@@ -68,7 +73,7 @@ async function boot(runner: BuildRunner, url: string = redisUrl!, seed?: (dir: s
   }
   const port = (app.getHttpServer().address() as AddressInfo).port;
   cleanup = async () => { await app.close(); fs.rmSync(dir, { recursive: true, force: true }); };
-  return { url: `http://127.0.0.1:${port}`, dir };
+  return { url: `http://127.0.0.1:${port}`, dir, moduleRef };
 }
 
 // flushdb izolasyonu: her yeni test temiz Redis ile başlar (jobId dedup + leftover job false-green önlenir).
@@ -317,4 +322,66 @@ test('bullmq: concurrency N=2 → 2 job eşzamanlı running (BlockingBuildRunner
     assert.equal((await (await fetch(`${url}/builds/${j2.id}`)).json()).status, 'running');
     assert.equal(runner.calls, 2);
   } finally { runner.unblock(); }
+});
+
+// bullmq >=6 (taskforcesh/bullmq#4656): Worker.close() Redis'e ulaşamıyorsa hiç çözülmüyor. Eski akış 10 sn
+// sınırı doldurup devam ediyordu ama BullMQ'nun iç bağlantıları açık kalıyordu → süreç exit etmez (node --test
+// süreci asılı → suite SIGKILL). Redis hazır değilken force kapanış: iç bağlantılar kapanır, sınır beklenmez.
+test('bullmq: Redis unreachable teardown — force close, iç bağlantılar kapanır, 10 sn sınırı beklenmez', { skip }, async () => {
+  const { url, moduleRef } = await boot(new FakeBuildRunner(), 'redis://127.0.0.1:6390'); // nothing listening
+  assert.equal((await fetch(`${url}/builds`)).status, 200);
+  const worker = (moduleRef.get(BullMqBuildWorker) as unknown as TeardownView).worker;
+  const close = cleanup;
+  assert.ok(close);
+  cleanup = null;
+  const t = Date.now();
+  await close();
+  assert.ok(Date.now() - t < 5000, `teardown sınırı beklememeli (${Date.now() - t} ms)`);
+  assert.ok(worker);
+  const backend = worker.getBackend();
+  assert.equal(backend.connection.status, 'closed', 'ana bağlantı kapanmalı');
+  assert.equal(backend.blockingConnection?.status, 'closed', 'blocking bağlantı kapanmalı');
+});
+
+// bullmq >=6: Redis hazır değilken kapanış force — bullmq bu yolda işlemdeki işi beklemiyor. Bounded-shutdown
+// sözü (issue #12: aktif build bitene kadar 10 sn) korunur: teardown işlemdeki build bitene dek bekler.
+// Senaryo: build çalışırken worker'ın ana Redis bağlantısı düşer (caller-owned connection kesilir).
+test('bullmq: Redis hazır değilken kapanış — işlemdeki build bitene dek bekler (bounded-shutdown sözü)', { skip }, async (t) => {
+  try { await pingRedis(); } catch (e) { if (e instanceof SkipTest) { t.skip(e.message); return; } throw e; }
+  await flushRedis();
+  const runner = new BlockingBuildRunner();
+  const { url, moduleRef } = await boot(runner);
+  try {
+    const created = await (await fetch(`${url}/builds`, { method: 'POST' })).json();
+    for (let i = 0; i < 200; i++) { // worker job'ı running'e alıp gate'te bloklanana kadar bekle
+      const s = await (await fetch(`${url}/builds/${created.id}`)).json();
+      if (s.status === 'running') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(runner.calls, 1);
+    const repo = moduleRef.get<BuildJobRepository>(BUILD_JOB_REPOSITORY);
+    const saves: string[] = [];
+    const origSave = repo.save.bind(repo);
+    repo.save = async (job) => { saves.push(job.toProps().status); return origSave(job); };
+    // Redis connection lost: worker'ın caller-owned ana bağlantısı kesilir (iç bağlantılar ayakta —
+    // force close çözülür). ioredis durumu eşzamanlı değişmez: 'ready' düşene dek beklenir.
+    const w = moduleRef.get(BullMqBuildWorker) as unknown as TeardownView;
+    w.connection.disconnect();
+    for (let i = 0; i < 200 && w.connection.status === 'ready'; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.notEqual(w.connection.status, 'ready');
+    const close = cleanup;
+    assert.ok(close);
+    cleanup = null;
+    const started = Date.now();
+    let closed = false;
+    const closing = close().then(() => { closed = true; saves.push('closed'); });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(closed, false, 'build bloktayken teardown beklemeli');
+    runner.unblock();
+    await closing;
+    assert.ok(Date.now() - started < 5000, 'force close sınırı beklememeli');
+    assert.deepEqual(saves, ['succeeded', 'closed'], 'build succeeded kaydedildikten sonra kapanır');
+  } finally {
+    runner.unblock(); // gate release şart: assertion patlasa da app.close() takılı kalmasın
+  }
 });
