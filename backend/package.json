@@ -26,7 +26,7 @@
     "@nestjs/platform-express": "^11.0.0",
     "@nestjs/throttler": "^6.8.0",
     "better-sqlite3": "^12.0.0",
-    "bullmq": "^5.81.6",
+    "bullmq": "^6.7.16",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.2",
     "helmet": "^8.1.0",
@@ -42,10 +42,5 @@
     "@types/node": "^22.0.0",
     "@types/pg": "^8.23.1",
     "typescript": "^5.6.0"
-  },
-  "overrides": {
-    "bullmq": {
-      "semver": "^7.8.6"
-    }
   }
 }

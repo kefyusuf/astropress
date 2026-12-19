@@ -12,7 +12,7 @@ bir eklenti değil. Yanında, ürün hissini doğrulamak için tek dosyalık kon
 > **Durum: çalışan, test edilmiş v1.** İçerik Markdown + content collections olarak durur, `astro build`
 > gerçek statik çıktı üretir (TR + `/en/`), MCP sunucusu ve HTTP admin arayüzü aynı guardrail'lerle gerçek
 > CRUD + onay akışı işletir. 108 birim/entegrasyon testi + 47 uçtan uca smoke kontrolü + NestJS backend
-> (365 test) + CI. MIT lisanslı.
+> (368 test) + CI. MIT lisanslı.
 > Trendyol fiyat/stok senkronu altyapısı hazır (guardrail'li); canlı anahtarla doğrulama bekliyor (yol haritası 8a).
 
 ## Neden bu konsept?
@@ -73,7 +73,7 @@ npm run lint         # Biome lint (backend + mcp + test)
 | `npm run smoke:http` | HTTP transport uçtan uca smoke (24 kontrol, gerçek build) |
 | `npm run lint` | Biome lint (`mcp`, `test`, `backend/src`, `backend/test`) — kapı yalnız hatada kırılır |
 | `npm run check` | `astro check` (tip kontrolü) |
-| `npm run backend:ci` | Backend bağımlılıkları + NestJS testleri (365 kontrol) |
+| `npm run backend:ci` | Backend bağımlılıkları + NestJS testleri (368 kontrol) |
 | `npm run ci` | `lint && build && test && smoke && smoke:http && backend:ci` — CI'ın yerel eşdeğeri |
 
 ## Docker ile geliştirme
@@ -118,7 +118,7 @@ Controller → use-case → domain; domain hataları exception filter'lar ile HT
 
 ```bash
 npm --prefix backend run build && npm --prefix backend start   # http://localhost:3000
-npm --prefix backend test                                      # 365 kontrol (Postgres+Redis varken 365 pass; yokken 285 pass + 80 altyapı skip'i)
+npm --prefix backend test                                      # 368 kontrol (Postgres+Redis varken 368 pass; yokken 286 pass + 82 altyapı skip'i)
 ```
 
 | Endpoint | Ne yapar | Başarı | Hata |
@@ -227,6 +227,10 @@ boot'ta `cleanupAll` leftover'ları siler. Farm dizini: `ASTROPRESS_STATE/build-
   Dispatch-rejection 500 bilinçli (intentional fail-closed): işlenmeyecek queued mirror 202 success
   olarak bildirilmez — dürüst failure sinyali.
   `file` mode Redis gerektirmez; bullmq'nin opt-in olma sebebi budur.
+  **Kapanış (bullmq ≥6):** Redis hazırken graceful `worker.close()` (10 sn sınır). Redis'e ulaşılamıyorsa
+  `close()` hiç çözülmüyor ([taskforcesh/bullmq#4656](https://github.com/taskforcesh/bullmq/issues/4656)) →
+  force kapanış; işlemdeki build yine en fazla 10 sn beklenir. Kuyruğa `error` dinleyicisi takılıdır
+  (bullmq ≥6 dinleyicisiz kuyrukta ham hata yığını basar; bağlantı hataları zaten rate-limit'li loglanır).
 
 Throttler storage: `REDIS_URL` set → Redis (multi-instance-ready rate-limit); absent → in-memory.
 Guard/config değişmez (D1 seam). Docker: `redis:7-alpine` container'ı `compose up` ile her zaman başlar;
@@ -481,9 +485,9 @@ Hepsiburada adaptörü için resmi portal dokümanına erişim gerekir (`develop
   Gerçek MCP çağrıları + gerçek `astro build`. Hepsi geçince `SMOKE OK`, exit 0.
 - **MCP HTTP (`npm run smoke:http`):** Streamable HTTP transport üzerinden aynı guardrail + RBAC + i18n
   zinciri + session isolation + DELETE cleanup + bilinmeyen agent reddi. stdio smoke (23) korunur.
-- **Backend (`npm run backend:ci`):** NestJS **365 kontrol** (78 sites + 152 builds + 123 security + 9 health + 3 kök). File-mode default
-  (REDIS_URL+DATABASE_URL unset): **285 pass + 80 altyapı skip'i** (Postgres/bullmq/throttler skip-if-unavailable);
-  CI'da (Postgres + Redis service'leriyle): **365 pass / 0 skip**. sites: domain + use-case + DI + file/sqlite/postgres adapter
+- **Backend (`npm run backend:ci`):** NestJS **368 kontrol** (78 sites + 155 builds + 123 security + 9 health + 3 kök). File-mode default
+  (REDIS_URL+DATABASE_URL unset): **286 pass + 82 altyapı skip'i** (Postgres/bullmq/throttler skip-if-unavailable);
+  CI'da (Postgres + Redis service'leriyle): **368 pass / 0 skip**. sites: domain + use-case + DI + file/sqlite/postgres adapter
   + **HTTP e2e**: gerçek express sunucusu + `fetch`, 201/400/404/409, file, sqlite ve postgres modları + **paylaşımlı contract**
   (dört adapter aynı port testinden geçer) + **seed/export köprüsü** (json ↔ DB round-trip) + **registry contract**:
   committed `sites.json` her kaydı domain doğrulamasından geçer, id'ler tekrarsız. Config'in bozuk edit'leri build'den

@@ -20,6 +20,11 @@ export function createBuildQueue(url: string, retention: number): Queue {
       removeOnFail: { count: retention },
     },
   });
+  // BullMQ >=6 kuyruğun 'error' olayını dinleyici olsa da olmasa da yayar; dinleyici yoksa ham hata yığınını
+  // console.error'a basar (Redis kesintisinde her yeniden denemede bir yığın — issue #16 "hata seli" ilkesine
+  // aykırı). Bağlantı hataları zaten createRedisConnection'da rate-limit'li ve yapılandırılmış biçimde
+  // loglanır; burada yalnız sessiz dinleyici.
+  queue.on('error', () => {});
   queueConnections.set(queue, connection);
   return queue;
 }
