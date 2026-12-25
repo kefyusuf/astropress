@@ -196,7 +196,8 @@ ASTROPRESS_STORAGE=postgres DATABASE_URL=postgres://astropress:astropress@localh
 ```
 
 - Env override: `ASTROPRESS_SITES_FILE` (json yolu), `ASTROPRESS_DB_FILE` (db yolu), `DATABASE_URL` (postgres bağlantı dizesi) — test izolasyonu; `PORT` portu belirler.
-- `sqlite` adapter'ı **better-sqlite3 ^12** (prebuilt binary), `postgres` adapter'ı **pg ^8** (Pool); Node 22/24 (projenin gereksinimi `>=22.23.4`).
+- `sqlite` adapter'ı **better-sqlite3 ^13** (N-API prebuilt binary; paketle birlikte gelir), `postgres` adapter'ı **pg ^8** (Pool); Node 22/24 (projenin gereksinimi `>=22.23.4`; better-sqlite3 13 `>=22` ister).
+  İmajda backend bağımlılıkları `--ignore-scripts` ile kurulur: npm, lock'la kurarken `gypfile: false`'ı görmeyip `binding.gyp`'ı olan paket için örtük `node-gyp rebuild` tetikliyor ([npm/cli#9837](https://github.com/npm/cli/issues/9837), açık) ve slim imajda Python yok — kurulum düşer. Betiğe ihtiyaç duyan paket yok; betik gerektiren bağımlılık eklenirse Dockerfile'daki bayrak kalkmalı, imaj yerelde derlenmeli (CI imajı derlemiyor).
   Dört adapter (`memory`/`file`/`sqlite`/`postgres`) aynı **paylaşımlı contract** testinden geçer → port soyutlaması kanıtlı.
   Postgres testleri `DATABASE_URL` unset iken skip olur (bracket Docker'sız yeşil); Docker dev servisi: `docker compose up -d postgres`.
 - **D1 security perimeter** (loopback bind + Host guard + kimlik + RBAC + per-agent rate-limit + 1MB body) MCP modelini backend'e taşır; Faz-2+ token auth ve Faz-4 distributed registry uygulandı (aşağıda: Backend Security Perimeter).

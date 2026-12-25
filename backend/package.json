@@ -6,7 +6,7 @@
   "license": "MIT",
   "author": "Yusuf KEF <kefyusuf@gmail.com>",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -25,7 +25,7 @@
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "@nestjs/throttler": "^6.8.0",
-    "better-sqlite3": "^12.0.0",
+    "better-sqlite3": "^13.2.0",
     "bullmq": "^6.7.16",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.2",
@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "@nestjs/testing": "^11.0.0",
-    "@types/better-sqlite3": "^7.6.0",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.23.1",
     "typescript": "^5.6.0"

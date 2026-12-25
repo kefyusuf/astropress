@@ -3,7 +3,12 @@ FROM node:22-bookworm-slim AS base
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY backend/package.json backend/package-lock.json ./backend/
-RUN npm ci && npm --prefix backend ci
+# Backend kurulumunda betikler kapalı. npm, lock'la kurarken `gypfile: false`'ı görmüyor ve
+# better-sqlite3 için örtük `node-gyp rebuild` sentezliyor (npm/cli#9837, better-sqlite3#1516);
+# slim imajda Python yok → kurulum düşer. Paket önceden derlenmiş ikiliyle gelir, betik gereksiz.
+# Backend ağacında kurulum betiği olan tek paket msgpackr-extract (desteklenen platformda no-op).
+# Betik gerektiren bir bağımlılık eklenirse bu bayrak kalkmalı; değişiklikte imajı yerelde derle.
+RUN npm ci && npm --prefix backend ci --ignore-scripts
 COPY . .
 
 # Production hedefi (issue #16): derlenmiş backend, dev-only bağımlılıklar ayıklanmış,
