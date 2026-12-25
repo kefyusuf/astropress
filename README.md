@@ -82,7 +82,7 @@ Tek imaj, altı servis (compose): `web` (astro dev, 4321), `admin` (http köprü
 
 ```bash
 ASTROPRESS_ADMIN_TOKEN='<en az 16 karakter>' docker compose up --build   # web + admin + backend + mcp-http + postgres + redis
-docker compose run --rm backend npm test   # backend testleri container içinde
+docker compose run --rm backend npm --prefix backend test   # backend testleri container içinde (Postgres + Redis bağımlılıklarıyla)
 docker compose down
 ```
 

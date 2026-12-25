@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { test, afterEach } from 'node:test';
+import { test, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -37,6 +37,16 @@ const orig = {
   trustProxy: process.env.TRUST_PROXY,
 };
 let cleanup: (() => Promise<void>) | null = null;
+// Hermetik: Host guard davranışı ambient ortama bağlı olmasın — compose dev env'i ASTROPRESS_ALLOW_ANY_HOST=1
+// verir (allowlist'i genişleten ASTROPRESS_ALLOWED_HOSTS da sızabilir). Testler bu değişkenleri boot'tan
+// ÖNCE kendisi ayarlar; her test sonunda temel durum (tanımsız) geri gelir, ambient değerler dosya sonunda.
+after(() => {
+  for (const [key, val] of [['ASTROPRESS_ALLOWED_HOSTS', orig.allowedHosts], ['ASTROPRESS_ALLOW_ANY_HOST', orig.allowAnyHost]] as const) {
+    if (val === undefined) delete process.env[key]; else process.env[key] = val;
+  }
+});
+delete process.env.ASTROPRESS_ALLOW_ANY_HOST;
+delete process.env.ASTROPRESS_ALLOWED_HOSTS;
 afterEach(async () => {
   if (cleanup) { await cleanup(); cleanup = null; }
   const restore: Record<string, string | undefined> = {
@@ -45,8 +55,8 @@ afterEach(async () => {
     ASTROPRESS_AGENTS_FILE: orig.agents,
     ASTROPRESS_RATE_LIMIT: orig.rateLimit,
     ASTROPRESS_READ_RATE_LIMIT: orig.readRateLimit,
-    ASTROPRESS_ALLOWED_HOSTS: orig.allowedHosts,
-    ASTROPRESS_ALLOW_ANY_HOST: orig.allowAnyHost,
+    ASTROPRESS_ALLOWED_HOSTS: undefined,
+    ASTROPRESS_ALLOW_ANY_HOST: undefined,
     REDIS_URL: orig.redisUrl,
     ASTROPRESS_AUTH: orig.auth,
     NODE_ENV: orig.nodeEnv,
@@ -86,16 +96,25 @@ async function boot(opts: { agents?: Record<string, unknown>; rateLimit?: number
   // throttler ister. Ambient REDIS_URL Redis storage'ı boot'lar arası kalıcı yapar → state leak.
   // Redis STORAGE doğruluğu ayrı redis-throttler.spec.ts'de (flushdb izolasyonlu) test edilir.
   delete process.env.REDIS_URL;
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(BUILD_RUNNER).useValue(opts.runner ?? new FakeBuildRunner())
-    .compile();
-  const app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false });
-  // Kasıtlı 413 (PayloadTooLargeError, HttpException değil) Nest ExceptionsHandler ERROR log'u basar → test çıktısı pristine kalsın.
-  app.useLogger(false);
-  configureApp(app);
-  await app.listen(0);
-  const port = (app.getHttpServer().address() as AddressInfo).port;
-  cleanup = async () => { await app.close(); fs.rmSync(dir, { recursive: true, force: true }); };
+  let app: NestExpressApplication | null = null;
+  try {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(BUILD_RUNNER).useValue(opts.runner ?? new FakeBuildRunner())
+      .compile();
+    app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false });
+    // Kasıtlı 413 (PayloadTooLargeError, HttpException değil) Nest ExceptionsHandler ERROR log'u basar → test çıktısı pristine kalsın.
+    app.useLogger(false);
+    configureApp(app);
+    await app.listen(0);
+  } catch (err) {
+    // Boot reddedildi (fail-fast testleri): cleanup henüz kaydolmadı — app'yi kapat, Temp dizinini sil.
+    await app?.close().catch(() => {});
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
+  const started = app as NestExpressApplication;
+  const port = (started.getHttpServer().address() as AddressInfo).port;
+  cleanup = async () => { await started.close(); fs.rmSync(dir, { recursive: true, force: true }); };
   return `http://127.0.0.1:${port}`;
 }
 

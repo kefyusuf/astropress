@@ -18,11 +18,12 @@ const orig = {
   agents: process.env.ASTROPRESS_AGENTS_FILE,
   auth: process.env.ASTROPRESS_AUTH,
   redis: process.env.REDIS_URL,
+  allowAnyHost: process.env.ASTROPRESS_ALLOW_ANY_HOST,
 };
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
   if (cleanup) { await cleanup(); cleanup = null; }
-  for (const [k, v] of [['ASTROPRESS_STATE', orig.state], ['ASTROPRESS_SITES_FILE', orig.sitesFile], ['ASTROPRESS_AGENTS_FILE', orig.agents], ['ASTROPRESS_AUTH', orig.auth], ['REDIS_URL', orig.redis]] as const) {
+  for (const [k, v] of [['ASTROPRESS_STATE', orig.state], ['ASTROPRESS_SITES_FILE', orig.sitesFile], ['ASTROPRESS_AGENTS_FILE', orig.agents], ['ASTROPRESS_AUTH', orig.auth], ['REDIS_URL', orig.redis], ['ASTROPRESS_ALLOW_ANY_HOST', orig.allowAnyHost]] as const) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
 });
@@ -38,6 +39,8 @@ async function boot(auth?: 'header' | 'token'): Promise<string> {
   process.env.ASTROPRESS_AGENTS_FILE = agentsFile;
   if (auth) process.env.ASTROPRESS_AUTH = auth; else delete process.env.ASTROPRESS_AUTH;
   delete process.env.REDIS_URL; // in-memory throttler, boot'lar arası state leak yok
+  // Hermetik: "forbidden Host → 403" ambient ASTROPRESS_ALLOW_ANY_HOST=1'e (compose dev env'i) bağlı olmasın.
+  delete process.env.ASTROPRESS_ALLOW_ANY_HOST;
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(BUILD_RUNNER).useValue(new FakeBuildRunner()).compile();
   const app = moduleRef.createNestApplication();
