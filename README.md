@@ -93,6 +93,7 @@ docker compose down
   araçları "yapılandırılmamış" hatası döner ve hiçbir ağ çağrısı yapmaz ("Pazaryeri senkronu" bölümü).
 - `backend` servisi NestJS HTTP API'sini `3000` portunda sunar (`PORT` ile değişir); `sites.json`'a tek yazar odur.
 - **Bağımlılık değişince** `docker compose up --build -V`: anonymous `node_modules` volume'leri imajdan yenilenir; yoksa eski volume yeni paketleri maskeler (ör. `platform-express` → "No driver (HTTP)" hatası).
+- **İmaj aşamaları:** uygulama servisleri (`web`/`admin`/`backend`/`mcp-http`) Dockerfile'ın `base` aşamasını kullanır (geliştirme imajı: devDependencies kurulu, root) — compose'da `x-app-build` hedefi tek yerde belirtir. Hedef verilmeden derlenen son aşama `production` üretim imajıdır (derlenmiş backend, devDependencies ayıklı, non-root, `CMD` backend). CI her ikisini de derler ve doğrular.
 
 ## MCP HTTP Transport (Streamable HTTP, P2.3)
 
@@ -509,6 +510,8 @@ Hepsiburada adaptörü için resmi portal dokümanına erişim gerekir (`develop
   **Faz-3 EventStore ✔** (event-sourced full recovery) + **concurrency-N ✔** (`ASTROPRESS_BUILD_CONCURRENCY`, per-build izole root). **Faz-2+ token auth ✔** — statik API key bearer (opt-in `ASTROPRESS_AUTH=token`); distributed registry ✔ (Faz-4: shared postgres agents+tokens, boot-seed upsert). **Hardening ✔** (readiness healthz/readyz + throttler Lua atomicity — Faz-3 seam'leri kapandı).
 - **CI (`.github/workflows/ci.yml`):** push/PR'da node **22 / 24** matrisinde `npm ci → lint → satır-sonu kapısı → audit → astro check → build → test → smoke → smoke:http → backend:ci`;
   Node 24 ayağında ayrıca coverage raporu (eşik yok, gate değil). Backend testleri Postgres + Redis service'lerine karşı koşar (0 skip).
+  Ayrı `docker-image` işi imaj yolunu kapsar (matrix koşucularında derleyici zinciri olduğu için orada görünmeyen hatalar): üretim imajı derlenir,
+  içinde uygulama kalkar (API sqlite'a yazar, SIGTERM ile kapanır); compose `config`/`build` ve `backend` komutunun derlemesi doğrulanır (PR #49).
   Yerel eşdeğeri: `npm run ci`.
 
 ## Yönetim arayüzü (`npm run admin`)

@@ -86,3 +86,64 @@ jobs:
         env:
           DATABASE_URL: postgres://astropress:astropress@localhost:5432/astropress
           REDIS_URL: redis://localhost:6379
+
+  docker-image:
+    # CI'ın göremediği yol (PR #49): better-sqlite3 12→13 iki matrix ayağında yeşilken imajı kırıyordu —
+    # kurulum hatası yalnız derleyici zinciri olmayan slim imajda ortaya çıkıyordu. Burada üretim imajı
+    # derlenir ve içinde çalıştırılır; compose'un geliştirme yığını da doğrulanır (Dockerfile `base` aşaması:
+    # compose `target` olmadan son aşamayı alıyordu ve backend komutundaki `tsc` ayıklı kalıyordu).
+    name: Docker imajı + compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # Yalnız compose interpolation için zorunlu (admin servisi); admin servisi bu işte başlatılmaz.
+      ASTROPRESS_ADMIN_TOKEN: ci-interpolation-only-0000000000
+    steps:
+      - uses: actions/checkout@v4
+      - name: Üretim imajı (Dockerfile `production` aşaması)
+        run: docker build --target production --tag astropress:ci .
+      - name: Üretim imajı — uygulama kalkıyor, API sqlite'a yazıyor, SIGTERM ile kapanıyor
+        run: |
+          docker run -d --name astropress-ci \
+            -e ASTROPRESS_AUTH=token -e ASTROPRESS_STORAGE=sqlite \
+            -e ASTROPRESS_DB_FILE=/tmp/ci.db -e ASTROPRESS_STATE=/tmp/state -e HOST=127.0.0.1 \
+            astropress:ci
+          docker exec astropress-ci mkdir -p /tmp/state
+          tok=$(docker exec astropress-ci node backend/dist/src/scripts/token-mint.js operator)
+          if ! docker exec -e TOK="$tok" astropress-ci node --input-type=module -e '
+            const base = "http://127.0.0.1:3000";
+            const headers = { Authorization: "Bearer " + process.env.TOK, "Content-Type": "application/json" };
+            let up = false;
+            for (let i = 0; i < 60 && !up; i++) {
+              try { up = (await fetch(base + "/healthz")).ok; } catch {}
+              if (!up) await new Promise((resolve) => setTimeout(resolve, 500));
+            }
+            if (!up) throw new Error("healthz yanit vermedi");
+            const anon = await fetch(base + "/sites");
+            const created = await fetch(base + "/sites", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ id: "ci-site", name: "CI", defaultLocale: "tr", locales: ["tr"] }),
+            });
+            const listed = await fetch(base + "/sites", { headers });
+            console.log("anon", anon.status, "post", created.status, "get", listed.status);
+            if (anon.status !== 401 || created.status !== 201 || listed.status !== 200) {
+              throw new Error("beklenmeyen durum kodlari");
+            }
+          '; then
+            echo "::error::Üretim imajı smoke'u başarısız — konteyner logları:"
+            docker logs astropress-ci
+            exit 1
+          fi
+          docker stop --time 20 astropress-ci >/dev/null
+          code=$(docker inspect --format "{{.State.ExitCode}}" astropress-ci)
+          echo "SIGTERM sonrası çıkış kodu: $code"
+          test "$code" = 0
+      - name: Compose — geçerlilik ve geliştirme imajı
+        run: |
+          docker compose config --quiet
+          docker compose build --quiet
+      - name: Compose — backend komutu derliyor (geliştirme imajında tsc var)
+        run: docker compose run --rm --no-deps backend npm --prefix backend run build
