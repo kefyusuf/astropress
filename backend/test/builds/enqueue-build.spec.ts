@@ -15,12 +15,20 @@ import { BuildIdempotency } from '../../src/builds/application/build-idempotency
 
 const NOW = '2026-11-23T10:00:00.000Z';
 let dir: string;
-afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+let activeWorker: BuildWorker | undefined;
+afterEach(async () => {
+  // Arka plan drain'i (kick) testten sonra da save yazabilir: dizin önce silinirse worker onu geri
+  // oluşturuyor (Temp'te astropress-enqueue-* kalıyordu). Önce durdur — onModuleDestroy drain'i bekler.
+  await activeWorker?.onModuleDestroy();
+  activeWorker = undefined;
+  if (dir) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 function setup(limit: number) {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astropress-enqueue-'));
   const repo = new FileBuildJobRepository(path.join(dir, 'builds.json'));
   const worker = new BuildWorker(repo, new FakeBuildRunner(), 50);
+  activeWorker = worker;
   const enqueue = new EnqueueBuild(repo, worker, limit, new BuildIdempotency(repo));
   return { repo, worker, enqueue };
 }

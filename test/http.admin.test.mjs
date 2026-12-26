@@ -9,6 +9,10 @@ import { startFakeTrendyol, fakeTrendyolEnv } from './helpers/fake-trendyol.mjs'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-admin-'));
 process.env.ASTROPRESS_CONTENT = path.join(tmp, 'content');
 process.env.ASTROPRESS_STATE = path.join(tmp, 'state');
+// Hermetik: "Host allowlist dışı istek 403" ambient ASTROPRESS_ALLOW_ANY_HOST=1'e (ör. compose dev
+// env'i) bağlı olmasın — createAdminServer bu değişkeni oluşturma anında okur.
+const prevAllowAnyHost = process.env.ASTROPRESS_ALLOW_ANY_HOST;
+delete process.env.ASTROPRESS_ALLOW_ANY_HOST;
 
 const store = await import('../mcp/store.mjs');
 const { createAdminServer, createPreviewServer } = await import('../mcp/http.mjs');
@@ -46,6 +50,8 @@ test.after(() => {
   admin.closeAllConnections?.();
   preview.close();
   preview.closeAllConnections?.();
+  if (prevAllowAnyHost === undefined) delete process.env.ASTROPRESS_ALLOW_ANY_HOST;
+  else process.env.ASTROPRESS_ALLOW_ANY_HOST = prevAllowAnyHost;
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* temizlik best-effort */ }
 });
 
