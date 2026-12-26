@@ -1,9 +1,16 @@
 # Geliştirme yığını: web (astro dev) + admin (http köprü + UI) + backend (NestJS HTTP API) + mcp-http (MCP Streamable HTTP) + postgres (dev DB) + redis (opt-in bullmq engine + throttler storage).
 # Config tek kaynak: sites.json tüketicilere (web/admin/mcp-http) read-only, tek yazar backend.
 # State (.astropress: audit/tasks) admin + mcp-http'ye read-write; config ile karışmaz.
+# Uygulama servisleri geliştirme imajını kullanır (Dockerfile `base`: devDependencies kurulu, root kullanıcı).
+# Hedef belirtilmezse son aşama olan `production` kurulur: devDependencies ayıklı olduğundan backend
+# komutundaki `tsc` koşmaz; ayrıca NODE_ENV=production olur ve kullanıcı `node` olur.
+x-app-build: &app-build
+  context: .
+  target: base
+
 services:
   web:
-    build: .
+    build: *app-build
     command: npm run dev -- --host 0.0.0.0
     ports:
       - "4321:4321"
@@ -15,7 +22,7 @@ services:
       - /app/backend/node_modules
       - ./sites.json:/app/sites.json:ro
   admin:
-    build: .
+    build: *app-build
     command: node mcp/http.mjs
     ports:
       - "4322:4322"
@@ -42,7 +49,7 @@ services:
       - ./sites.json:/app/sites.json:ro
       - ./.astropress:/app/.astropress
   backend:
-    build: .
+    build: *app-build
     # exec: build sonrası npm PID 1 olur — SIGTERM graceful shutdown'a ulaşır (issue #16).
     command: sh -c "npm --prefix backend run build && exec npm --prefix backend run start"
     ports:
@@ -67,7 +74,7 @@ services:
       - /app/node_modules
       - /app/backend/node_modules
   mcp-http:
-    build: .
+    build: *app-build
     command: node mcp/http-server.mjs
     ports:
       - "4323:4323"
